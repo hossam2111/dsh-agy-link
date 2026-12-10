@@ -12,6 +12,8 @@ export const ptBR: AgyDictionary = {
   'status.authRequired': 'É necessário entrar novamente', 'status.cooldown': 'Em espera', 'status.tosBanned': 'Suspensa (ToS)', 'status.validationRequired': 'Verificação necessária',
   'account.setActive': 'Definir como em uso', 'account.settingActive': 'Alternando...', 'account.activeSet': 'Conta em uso alterada', 'account.activeSetFailed': 'Conta não elegível no momento (cooldown ou login necessário)',
   'account.reauth': 'Entrar novamente', 'account.reauthing': 'Entrando...', 'account.reauthTitle': 'Reautenticar esta conta no lugar (mantém apelido, proxy e prioridade)',
+  'status.credentialUnavailable': 'Credencial salva indisponível',
+  'account.credentialUnavailableHint': 'Ignorada na rotação: a credencial salva está ausente ou ilegível, não é falta de cota. Entre novamente para restaurar esta conta.',
   'status.proxy': 'Proxy', 'status.inUse': 'Em uso',
   'account.add': 'Adicionar conta Google', 'account.aliasDefault': 'Conta Google reserva {number}', 'account.defaultAlias': 'Conta principal (login do sistema)',
   'account.proxyPlaceholder': 'URL de proxy dedicada (ex.: http://127.0.0.1:7890; deixe vazio para herdar a global)', 'account.aliasPlaceholder': 'Apelido da conta (por exemplo: Conta reserva 2)', 'account.removeTitle': 'Remover esta conta',

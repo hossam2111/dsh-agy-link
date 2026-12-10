@@ -4,7 +4,13 @@ import { mkdtempSync, readFileSync, writeFileSync, existsSync, mkdirSync, readdi
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { modelFamilyOf, needsAuthReverify, shouldPollAccount } from '../src/common/pool-types.ts'
-import { AccountPoolManager, defaultPoolDir } from '../src/host/pool.ts'
+import { AccountPoolManager as HostAccountPoolManager, defaultPoolDir } from '../src/host/pool.ts'
+
+// These tests exercise scheduling/state policy, not host credential IO. Keep
+// their synthetic isolated accounts ready on Windows as well as Unix.
+class AccountPoolManager extends HostAccountPoolManager {
+  constructor(dir: string) { super(dir, () => true) }
+}
 
 test('modelFamilyOf correctly categorizes models', () => {
   assert.equal(modelFamilyOf('gemini-3.7-flash'), 'google')

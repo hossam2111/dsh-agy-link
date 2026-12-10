@@ -221,7 +221,7 @@ type SelPoolOpts = {
   accounts?: ManagedAccount[]
   eligible?: (a: ManagedAccount, f: string) => boolean
   select?: (f: string) => ManagedAccount | null
-  explain?: (a: ManagedAccount, f: string) => 'disabled' | 'auth' | 'cooldown' | 'quota' | 'unsupported' | 'model-unsupported' | null
+  explain?: (a: ManagedAccount, f: string) => 'disabled' | 'auth' | 'credential-unavailable' | 'cooldown' | 'quota' | 'unsupported' | 'model-unsupported' | null
   lastActive?: string
   countdown?: number | null
   resetCountdown?: number | null
@@ -443,6 +443,18 @@ test('account-selection: model-unsupported hint does not blame the plan', async 
   const { message } = await expectUnavailable(pool)
   assert.match(message, /model.*not in any enabled account/i)
   assert.doesNotMatch(message, /requires a plan with google enabled/)
+})
+
+test('account-selection: missing credential diagnostic points to restoration, not cooldown', async () => {
+  const { pool } = selPool({
+    accounts: [account('acc_missing')],
+    select: () => null,
+    explain: () => 'credential-unavailable',
+  })
+  const { message } = await expectUnavailable(pool)
+  assert.match(message, /1 missing readable nonempty stored credentials/)
+  assert.match(message, /Restore.*credential file or re-login/)
+  assert.match(message, /Clearing cooldown cannot repair missing credentials/)
 })
 
 test('account-selection: error reasons — quota-only hint', async () => {

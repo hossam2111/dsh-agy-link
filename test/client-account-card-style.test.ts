@@ -22,6 +22,19 @@ test('the account email badge is never width-capped into an ellipsis', () => {
   assert.ok(block.includes('title: acc.email'), 'the full address stays available as a tooltip')
 })
 
+test('credential-less accounts show recovery instead of healthy or runnable controls', () => {
+  assert.ok(accounts.includes('acc.authRequired === true || acc.credentialUnavailable === true'))
+  assert.ok(accounts.includes("t('status.credentialUnavailable')"))
+  assert.ok(accounts.includes("t('account.credentialUnavailableHint')"))
+  assert.ok(accounts.includes('(acc.authRequired || acc.credentialUnavailable) && handlers.beginReauth'))
+  for (const action of ['warmupAccount(acc.id)', 'setActiveAccount(acc.id)']) {
+    const end = accounts.indexOf(`handlers.${action}`)
+    const start = accounts.lastIndexOf('acc.enabled &&', end)
+    assert.ok(start >= 0)
+    assert.ok(accounts.slice(start, end).includes('!acc.credentialUnavailable'), `${action} must not be offered without a stored sign-in`)
+  }
+})
+
 test('account cards keep comfortable, readable density', () => {
   // Reverting the 0.6.4 compaction: cards were 10px 14px with an 8px gap.
   assert.ok(accounts.includes("padding: '10px 14px'"), 'card padding is back to the roomy value')

@@ -85,6 +85,8 @@ export interface ManagedAccount {
   lastUsedAt?: number
   /** Set to true when OAuth token refresh fails with invalid_grant or authentication is rejected. */
   authRequired?: boolean
+  /** Live read-only host diagnostic in pool responses; never persisted as auth state. */
+  credentialUnavailable?: boolean
   /** Last authentication failure reason. */
   authError?: string
   /** When authRequired was last set (drives the background re-verification cadence). */

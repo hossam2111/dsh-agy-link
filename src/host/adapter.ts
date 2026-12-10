@@ -145,6 +145,9 @@ export class AgyAdapter extends LlmAdapter {
     return { id: PROVIDER_ID, name: 'Antigravity (agy CLI)' }
   }
 
+  /** Explicit for newer hosts + older SDKs; no silent model replacement. */
+  modelRenames(_provider: string): ReadonlyMap<string, never> { return new Map<string, never>() }
+
   private modelDeps(): ModelResolutionDeps {
     return {
       catalog: this.deps.catalog,

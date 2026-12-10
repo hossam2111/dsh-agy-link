@@ -16,6 +16,7 @@ import {
   type QuotaUnavailableState,
 } from '../common/pool-types.ts'
 import { accountCanServeModel } from './model-support.ts'
+import { isStoredCredentialReady } from './credential-readiness.ts'
 import { defaultPoolDir } from '../domain/accounts/paths.ts'
 import { PoolAdmin } from '../domain/accounts/admin.ts'
 import { earliestAvailableCountdown, earliestResetCountdown, sweepOldAgyLogs } from '../domain/accounts/countdown.ts'
@@ -69,7 +70,10 @@ export class AccountPoolManager {
     this.catalog = catalog
   }
 
-  constructor(baseDir = defaultPoolDir()) {
+  constructor(
+    baseDir = defaultPoolDir(),
+    private readonly credentialReady: (account: ManagedAccount) => boolean = isStoredCredentialReady,
+  ) {
     this.baseDir = baseDir
     this.store = new PoolStore(baseDir)
     const loaded = this.store.load()
@@ -86,6 +90,7 @@ export class AccountPoolManager {
       persist: () => this.persist(),
       markKnown: (id) => this.store.markKnown(id),
       ensureIsolatedKeychain,
+      credentialReady: (acc) => this.credentialReady(acc),
       pool: {
         hasDedicatedGroup: (id, family) => this.hasDedicatedGroup(id, family),
         isModelSupported: (acc: ManagedAccount, model: string) => this.isModelSupported(acc, model),
@@ -130,6 +135,7 @@ export class AccountPoolManager {
     const sysProxy = defaultProxy || detectSystemProxy()
     return {
       ...this.data,
+      accounts: this.data.accounts.map((acc) => ({ ...acc, credentialUnavailable: !this.credentialReady(acc) })),
       activeAccountId: this.getActiveAccountId('google'),
       ...(sysProxy ? { systemProxy: sysProxy } : {}),
     }
@@ -295,12 +301,12 @@ export class AccountPoolManager {
     now = Date.now(),
     model?: string,
   ): AccountIneligibilityReason | null {
-    return explainIneligibility(acc, family, now, this, model)
+    return explainIneligibility(acc, family, now, this, model, this.credentialReady(acc))
   }
 
   /** Check whether an account is eligible to serve requests for the given family. */
   isAccountEligible(acc: ManagedAccount, family: ModelFamily, now = Date.now()): boolean {
-    return isAccountEligible(acc, family, now, this)
+    return isAccountEligible(acc, family, now, this, undefined, this.credentialReady(acc))
   }
 
   /** Check whether an account is eligible to serve requests for the given family and model. */

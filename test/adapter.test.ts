@@ -12,7 +12,13 @@ import { AgyAdapter, buildDigest, collectUnsentImageRefs, detectContinuation, el
 import { utf8Bytes } from '../src/host/adapter.ts'
 import { ModelCatalog } from '../src/host/models.ts'
 import { DEFAULT_FALLBACK_MODELS } from '../src/common/types.ts'
-import { AccountPoolManager } from '../src/host/pool.ts'
+import { AccountPoolManager as HostAccountPoolManager } from '../src/host/pool.ts'
+
+// These tests exercise adapter routing/failover against fake-agy, not Windows
+// credential file IO. Keep synthetic isolated accounts ready on all platforms.
+class AccountPoolManager extends HostAccountPoolManager {
+  constructor(dir: string) { super(dir, () => true) }
+}
 import { SessionStore } from '../src/host/sessions.ts'
 import { RunRegistry } from '../src/host/recording.ts'
 import { classifyToolError } from '../src/host/recording.ts'

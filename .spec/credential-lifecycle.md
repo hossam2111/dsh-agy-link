@@ -48,8 +48,15 @@
 | `VALIDATION_REQUIRED`（临时人机/手机验证） | `VALIDATION_REQUIRED` / `Verify your account`（含 `validation_url`） | 允许后台重验与验证完成后恢复 | 显示「需安全验证」及可点击 `validation_url`，不误导重走 OAuth |
 | 普通 `authRequired`（凭据过期/撤销） | 连续 2 次确认或权威 `invalid_grant` | 任意有效请求/配额成功即自动 `clearAuthRequired(id, false)`；满 `AUTH_REVERIFY_DELAY_MS`（10m）允许后台自愈重验 | 显示「需重新登录」 |
 
-## 5. 测试锚点
+## 5. Windows 调度前凭据就绪检查
+
+- 隔离账号在 Windows 下只有自身 `antigravity-oauth-token` 可读且非空才参与调度；`isAccountEligible`、模型级判断、当前账号与切换候选必须一致。宿主实时读取并向纯领域策略传入布尔值，不缓存、不修改凭据、备份或 `authRequired`。
+- `systemHome` 或空 `dir` 账号保留 OS 凭据回退；仅被设为 `primaryAccountId` 的隔离账号不豁免。非 Windows 行为不变。
+- 文件恢复后无需重启即重新就绪；诊断为 `credential-unavailable`，池响应中的 `credentialUnavailable` 仅为动态投影，不持久化。恢复文件或原地重登是修复方式，清冷却不能修复凭据缺失。
+
+## 6. 测试锚点
 
 - `test/failure-classifier.test.ts` / `test/auth-jitter.test.ts`：`disabled` 日志不误判权威鉴权失败、同秒日志偏移读取、MCP 错误不误判、HTTP/2 `GOAWAY` 与代理 `502/504` 归类为 `NETWORK`。
 - `test/credential-slot.test.ts` / `test/issue101-slot-failover.test.ts`：主槽网络超时不连坐隔离辅账号、带 `expiry` 唯一写入。
 - `test/pool-auth.test.ts`：主账号 OAuth 登录与导入清除 `authRequired` 并触发选择器同步。
+- `test/credential-readiness.test.ts`：临时目录与假凭据验证缺失、空白、不可读跳过、动态恢复、主账号豁免及检查零写入。

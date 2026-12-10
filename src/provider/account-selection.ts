@@ -155,6 +155,7 @@ function unavailableError(pool: AccountPoolManager, family: ModelFamily, model?:
   const quotaBlocked = reasons.filter((r) => r === 'quota').length
   const unsupported = reasons.filter((r) => r === 'unsupported').length
   const modelUnsupported = reasons.filter((r) => r === 'model-unsupported').length
+  const credentialUnavailable = reasons.filter((r) => r === 'credential-unavailable').length
   const signedOut = accounts.filter((a) => a.authRequired === true).length
   const countdown = pool.getEarliestAvailableCountdown?.(family) ?? pool.getEarliestResetCountdown(family)
   let why: string
@@ -169,11 +170,14 @@ function unavailableError(pool: AccountPoolManager, family: ModelFamily, model?:
     if (unsupported > 0) details.push(`${unsupported} lack ${family} access`)
     if (modelUnsupported > 0) details.push(`${modelUnsupported} lack model "${model ?? ''}" in their catalog`)
     if (signedOut > 0) details.push(`${signedOut} signed out`)
+    if (credentialUnavailable > 0) details.push(`${credentialUnavailable} missing readable nonempty stored credentials`)
     if (disabled > 0) details.push(`${disabled} disabled`)
     why = `no account can serve ${family} right now${details.length > 0 ? ` (${details.join(', ')})` : ''}`
   }
   const waitStr = countdown !== null && countdown > 0 ? ` (earliest reset in ${Math.ceil(countdown / 1000)}s)` : ''
-  const hint = modelUnsupported > 0 && unsupported === 0 && quotaBlocked === 0 && cooling === 0
+  const hint = credentialUnavailable > 0
+    ? 'Restore the affected account credential file or re-login that account in the console. Clearing cooldown cannot repair missing credentials.'
+    : modelUnsupported > 0 && unsupported === 0 && quotaBlocked === 0 && cooling === 0
     ? `Requested model "${model ?? ''}" is not in any enabled account's catalog — refresh the model list (POST /plugins/agy-link/pool/refresh-quota) or pick a listed model. It is NOT a missing ${family} plan.`
     : unsupported > 0 && quotaBlocked === 0 && cooling === 0
       ? `No enabled account has access to ${family} (requires a plan with ${family} enabled).`

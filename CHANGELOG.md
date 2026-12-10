@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.6.47-local.2 (2026-11-21)
+
+- Fix empty Antigravity browser model groups on newer DSH hosts: explicitly implement the synchronous `modelRenames()` contract, missing from the plugin's older SDK base. An empty map preserves exact model selection without automatic renaming.
+- Add a regression test for the complete browser catalog adapter sequence (list, resolve, renames); plugin status alone does not validate the browser catalog.
+
+## 0.6.47-local.1 (2026-11-20)
+
+- Local Windows account readiness fix: exclude isolated accounts with missing, empty, or unreadable stored sign-in data before scheduling; retain OS-backed primary sign-in support and automatically reconsider an account when its file is restored.
+- Distinguish unavailable local credentials from exhausted quota in scheduling diagnostics and account cards, with in-place sign-in recovery instead of offering unusable switch/warmup actions.
+- Based on 0.6.47's account-scoped model discovery and model-aware routing instead of 0.4.67's shared catalog/family-only selection. No credentials are copied between accounts and automatic model fallback remains off by default.
+
 ## 0.6.47 (2026-11-20)
 
 ### English

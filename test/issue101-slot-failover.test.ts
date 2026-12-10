@@ -16,6 +16,7 @@ test('dispatchCredentialSlot marks authRequired on SlotUnavailableError and fail
   const pool = new AccountPoolManager(dir)
   const acc1 = pool.getAccounts()[0]!
   const acc2 = pool.createAccountSlot('Healthy Account')
+  writeFileSync(join(acc2.dir, '.gemini', 'antigravity-cli', 'antigravity-oauth-token'), '{"token":{"refresh_token":"fake-healthy-test-only"}}')
 
   pool.updateAccountQuotas(acc1.id, { google: { remainingFraction: 1 } })
   pool.updateAccountQuotas(acc2.id, { google: { remainingFraction: 1 } })

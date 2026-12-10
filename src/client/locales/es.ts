@@ -12,6 +12,8 @@ export const es: AgyDictionary = {
   'status.authRequired': 'Debe iniciar sesión de nuevo', 'status.cooldown': 'En espera', 'status.tosBanned': 'Suspendida (ToS)', 'status.validationRequired': 'Verificación requerida',
   'account.setActive': 'Establecer como en uso', 'account.settingActive': 'Cambiando...', 'account.activeSet': 'Cuenta en uso cambiada', 'account.activeSetFailed': 'Cuenta no elegible ahora (enfriamiento o requiere login)',
   'account.reauth': 'Iniciar sesión de nuevo', 'account.reauthing': 'Iniciando...', 'account.reauthTitle': 'Reautenticar esta cuenta en su sitio (conserva alias, proxy y prioridad)',
+  'status.credentialUnavailable': 'Credencial guardada no disponible',
+  'account.credentialUnavailableHint': 'Omitida en la rotación: falta la credencial guardada o no se puede leer; no es falta de cuota. Inicie sesión de nuevo para restaurar esta cuenta.',
   'status.proxy': 'Proxy', 'status.inUse': 'En uso',
   'account.add': 'Añadir cuenta de Google', 'account.aliasDefault': 'Cuenta de Google de respaldo {number}', 'account.defaultAlias': 'Cuenta principal (inicio de sesión del sistema)',
   'account.proxyPlaceholder': 'URL de proxy dedicada (p. ej., http://127.0.0.1:7890; déjalo vacío para heredar la global)', 'account.aliasPlaceholder': 'Alias de la cuenta (por ejemplo: Cuenta de respaldo 2)', 'account.removeTitle': 'Eliminar esta cuenta',

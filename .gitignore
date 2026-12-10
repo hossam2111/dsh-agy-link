@@ -11,3 +11,6 @@ research/
 # agy credential dirs (never commit)
 .gemini/
 Microsoft/
+
+# local diagnostic reports (never commit)
+FIX-REPORT.md

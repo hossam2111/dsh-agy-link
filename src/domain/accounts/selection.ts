@@ -31,7 +31,7 @@ export const LOW_QUOTA_5H = 0.10
 export const LOW_QUOTA_WEEKLY = 0.05
 
 /** Why a pool account cannot serve a family right now (diagnostics only). */
-export type AccountIneligibilityReason = 'disabled' | 'auth' | 'cooldown' | 'quota' | 'unsupported' | 'model-unsupported'
+export type AccountIneligibilityReason = 'disabled' | 'auth' | 'credential-unavailable' | 'cooldown' | 'quota' | 'unsupported' | 'model-unsupported'
 
 /**
  * The slice of the pool the Argon check needs: whether an account has itself
@@ -96,9 +96,11 @@ export function explainIneligibility(
   now: number,
   pool?: DedicatedGroupSource | null,
   model?: string,
+  credentialReady = true,
 ): AccountIneligibilityReason | null {
   if (!acc.enabled) return 'disabled'
   if (acc.authRequired) return 'auth'
+  if (!credentialReady) return 'credential-unavailable'
   if (family === 'argon' && !accountHasArgon(acc, pool)) return 'unsupported'
   // "This model is not in the account's catalog" is NOT the same diagnosis as
   // "the account has no access to this family / plan" (issues #120, #122).
@@ -120,8 +122,9 @@ export function isAccountEligible(
   now: number,
   pool?: DedicatedGroupSource | null,
   model?: string,
+  credentialReady = true,
 ): boolean {
-  return explainIneligibility(acc, family, now, pool, model) === null
+  return explainIneligibility(acc, family, now, pool, model, credentialReady) === null
 }
 
 function effectiveFamilyQuota(acc: ManagedAccount, family: ModelFamily): FamilyQuotaInfo | undefined {

@@ -33,6 +33,8 @@ export interface PoolAdminDeps {
   ensureIsolatedKeychain(dir: string): void
   /** Pool surface used by the Argon eligibility check. */
   pool: DedicatedGroupSource
+  /** Live host credential readiness; policy consumes only the resulting boolean. */
+  credentialReady(account: ManagedAccount): boolean
   /** The class scheduler (sticky sequential drain) that stays in the manager. */
   selectAccount(family: ModelFamily, model?: string): ManagedAccount | null
 }
@@ -480,7 +482,7 @@ export class PoolAdmin {
     const data = this.deps.getData()
     const now = Date.now()
     const candidates = data.accounts.filter(
-      (a) => a.id !== fromId && isAccountEligible(a, family, now, this.deps.pool, model),
+      (a) => a.id !== fromId && isAccountEligible(a, family, now, this.deps.pool, model, this.deps.credentialReady(a)),
     )
     if (candidates.length === 0) return null
     const next = orderByExpiry(data.accounts, candidates, family, fromId, Date.now())[0]!
@@ -503,20 +505,20 @@ export class PoolAdmin {
     const pinnedId = data.activeAccountIds?.[family]
     if (pinnedId) {
       const pinned = data.accounts.find((a) => a.id === pinnedId)
-      if (pinned && isAccountEligible(pinned, family, now, this.deps.pool, model)) {
+      if (pinned && isAccountEligible(pinned, family, now, this.deps.pool, model, this.deps.credentialReady(pinned))) {
         return pinned.id
       }
     }
     if (data.lastActiveAccountId) {
       const active = data.accounts.find((a) => a.id === data.lastActiveAccountId)
-      if (active && isAccountEligible(active, family, now, this.deps.pool, model)) {
+      if (active && isAccountEligible(active, family, now, this.deps.pool, model, this.deps.credentialReady(active))) {
         return active.id
       }
     }
     const next = this.deps.selectAccount(family, model)
     if (next) return next.id
     const latest = this.deps.getData()
-    return latest.accounts.find((a) => a.id === latest.primaryAccountId && a.enabled)?.id
-      ?? latest.accounts.find((a) => a.enabled)?.id
+    return latest.accounts.find((a) => a.id === latest.primaryAccountId && a.enabled && this.deps.credentialReady(a))?.id
+      ?? latest.accounts.find((a) => a.enabled && this.deps.credentialReady(a))?.id
   }
 }

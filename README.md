@@ -13,10 +13,41 @@
 </p>
 
 <p align="center">
-  <b>🌐 语言：</b>
-  <a href="./docs/README.en.md">English</a> ·
+  <b>🌐 语言 / Language / اللغة：</b>
+  <a href="#-quick-highlights--installation-ar--en">العربية & English Highlights</a> ·
+  <a href="./docs/README.en.md">English (Upstream)</a> ·
   <a href="./docs/CONFIGURATION.md">完整配置文档</a>
 </p>
+
+---
+
+## 🌐 Quick Highlights & Installation (العربية + English)
+
+> Open-source fork/build **`v0.6.47-local.2`** (MIT License — upstream credit: [`amlyczz/dsh-agy-link`](https://github.com/amlyczz/dsh-agy-link)).
+> Companion all-in-one Skills & Windows installer kit: [**`hossam2111/dsh-skills-hub`**](https://github.com/hossam2111/dsh-skills-hub).
+
+### بالعربي — أبرز التحسينات والتثبيت السريع
+- **اختصار الموديلات ومنع التكرار لكل حساب (`0-redundancy per-account models`)**: عرض الموديلات الفعلية لكل حساب عبر `buildAccountModelRows()` بدون تداخل أو تكرار قوائم REST المزعجة.
+- **عزل الحسابات وفحص جاهزية بيانات الدخول على Windows (`credential-readiness.ts`)**: استبعاد الحسابات الناقصة بيانات دخولها تلقائيًا قبل الجدولة، مع حماية الحساب الأساسي وتمييز نفاد الحصة عن نقص تسجيل الدخول.
+- **توافق قائمة الموديلات في ZadLoop (`modelRenames()`)**: حل مشكلة اختفاء مجموعات موديلات Antigravity في إصدارات DSH / ZadLoop الحديثة.
+- **التحميل المباشر والتثبيت**:
+  1. حمّل الحزمة الجاهزة [`dsh-agy-link-0.6.47-local.2.tgz`](https://github.com/hossam2111/dsh-agy-link/releases/latest) من صفحة Releases (أو استخدم الحزمة الشاملة [`zadloop-skills-kit.zip`](https://github.com/hossam2111/dsh-skills-hub/releases/latest) للتثبيت بضغطة زر على Windows).
+  2. للتثبيت داخل ZadLoop عبر سطر الأوامر:
+     ```bash
+     # من ملف الإصدار (.tgz) بعد فكه أو من مجلد المستودع بعد البناء:
+     git clone https://github.com/hossam2111/dsh-agy-link.git
+     cd dsh-agy-link
+     npm install && npm run build
+     dsh plugin --profile web add .
+     ```
+
+### English — Release `v0.6.47-local.2` Highlights & Install
+- **0-Redundancy Per-Account Model Lists**: Deduplicated per-account model discovery via `buildAccountModelRows()` so each account displays its actual supported models cleanly without overlapping duplicates.
+- **Per-Account Isolation & Windows Credential Readiness (`credential-readiness.ts`)**: Excludes isolated slots with missing/empty stored credentials before scheduling and surfaces clear in-place re-login recovery.
+- **ZadLoop / DSH Browser Catalog Compatibility (`modelRenames()`)**: Preserves exact model selection and fixes empty Antigravity model groups on newer DSH hosts.
+- **Install into ZadLoop**:
+  - Download [`dsh-agy-link-0.6.47-local.2.tgz`](https://github.com/hossam2111/dsh-agy-link/releases/latest) from GitHub Releases, or grab the one-click Windows kit [`zadloop-skills-kit.zip`](https://github.com/hossam2111/dsh-skills-hub/releases/latest).
+  - Or build from source: `git clone https://github.com/hossam2111/dsh-agy-link.git && cd dsh-agy-link && npm install && npm run build && dsh plugin --profile web add .`
 
 ---
 

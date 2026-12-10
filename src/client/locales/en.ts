@@ -12,6 +12,8 @@ export const en: AgyDictionary = {
   'status.authRequired': 'Sign in again required', 'status.cooldown': 'Cooldown', 'status.tosBanned': 'Suspended (ToS)', 'status.validationRequired': 'Verification required',
   'account.setActive': 'Set as in use', 'account.settingActive': 'Switching...', 'account.activeSet': 'Active account switched', 'account.activeSetFailed': 'Account not currently eligible (cooldown or auth required)',
   'account.reauth': 'Sign in again', 'account.reauthing': 'Signing in...', 'account.reauthTitle': 'Re-authenticate this account in place (keeps alias, proxy and priority)',
+  'status.credentialUnavailable': 'Stored sign-in unavailable',
+  'account.credentialUnavailableHint': 'Skipped in rotation: the stored sign-in is missing or unreadable, not quota-exhausted. Sign in again to restore this account.',
   'status.proxy': 'Proxy', 'status.inUse': 'In use',
   'account.add': 'Add Google account', 'account.aliasDefault': 'Backup Google account {number}', 'account.defaultAlias': 'Primary account (system sign-in)',
   'account.proxyPlaceholder': 'Dedicated proxy URL (e.g. http://127.0.0.1:7890; leave blank to inherit global)', 'account.aliasPlaceholder': 'Account alias (for example: Backup account 2)', 'account.removeTitle': 'Remove this account',

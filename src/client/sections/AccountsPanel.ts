@@ -80,7 +80,7 @@ export function AccountsPanel(props: AccountsPanelProps): unknown {
 	return accounts.map((acc: ManagedAccount) => {
 		const isPrimary = acc.id === pool?.primaryAccountId;
 		const hasCooldown = Object.entries(acc.cooldowns).some(([, cd]) => cd && cd.cooldownUntil > Date.now());
-		const isAuthRequired = acc.authRequired === true;
+		const isAuthRequired = acc.authRequired === true || acc.credentialUnavailable === true;
 		const isInUse = Boolean(acc.enabled && !isAuthRequired && activeAccountId !== undefined && activeAccountId === acc.id);
 		const dotColor = !acc.enabled ? '#64748b' : isAuthRequired ? '#ef4444' : hasCooldown ? '#f59e0b' : '#10b981';
 		const isEditingProxy = editingProxyId === acc.id;
@@ -117,6 +117,9 @@ export function AccountsPanel(props: AccountsPanelProps): unknown {
 			}),
 			// Body: Always directly visible, showing quota
 			h('div', { key: 'agy-body', style: S.quotaBox },
+				acc.credentialUnavailable ? h('div', {
+					role: 'status', style: { color: 'var(--agy-danger-text)', marginBottom: '6px' },
+				}, t('account.credentialUnavailableHint')) : null,
 				// A frozen row must SAY it is frozen: the numbers are kept on purpose.
 				renderQuotaUnavailableNote(t, acc),
 				renderQuotaBar('Gemini', 'google', acc),
@@ -174,7 +177,7 @@ function renderStatusBadges(t: Translator, acc: ManagedAccount, ctx: CardHeaderC
 	const { isAuthRequired, hasCooldown, isInUse, pool } = ctx;
 	const isTos = isAuthRequired && /\bTOS_VIOLATION\b|violation of Terms of Service/i.test(acc.authError ?? '');
 	const isValidation = isAuthRequired && !isTos && /\bVALIDATION_REQUIRED\b/i.test(acc.authError ?? '');
-	const authLabel = isTos ? t('status.tosBanned') : isValidation ? t('status.validationRequired') : t('status.authRequired');
+	const authLabel = isTos ? t('status.tosBanned') : isValidation ? t('status.validationRequired') : acc.credentialUnavailable ? t('status.credentialUnavailable') : t('status.authRequired');
 	const actionUrl = isAuthRequired ? extractActionUrl(acc.authError) : undefined;
 	return [
 		acc.email ? h('span', {
@@ -222,7 +225,7 @@ function renderStatusBadges(t: Translator, acc: ManagedAccount, ctx: CardHeaderC
 		})(),
 		isAuthRequired ? h(actionUrl ? 'a' : 'span', {
 			...(actionUrl ? { href: actionUrl, target: '_blank', rel: 'noopener noreferrer' } : {}),
-			title: acc.authError || authLabel,
+			title: acc.authError || (acc.credentialUnavailable ? t('account.credentialUnavailableHint') : authLabel),
 			style: {
 				...S.badgeTag!,
 				background: 'var(--agy-badge-email-bg)',
@@ -398,21 +401,21 @@ function renderActionButtons(t: Translator, acc: ManagedAccount, ctx: {
 			disabled: accountActionBusy(acc, 'refresh'),
 			onClick: () => void handlers.refreshQuota(acc.id),
 		}, ...(loadingAction === `refresh:${acc.id}` ? [Spinner(), t('account.syncing')] : [uiIcon('refresh', 10), ` ${t('account.sync')}`])),
-		acc.authRequired && handlers.beginReauth ? h(Button, {
+		(acc.authRequired || acc.credentialUnavailable) && handlers.beginReauth ? h(Button, {
 			variant: 'primary', size: 'sm', className: 'agy-btn',
 			style: { gap: '3px', fontSize: '11px', padding: '1px 6px', height: '22px' },
 			title: t('account.reauthTitle'),
 			disabled: accountActionBusy(acc, 'reauth'),
 			onClick: () => void handlers.beginReauth!(acc),
 		}, ...(loadingAction === `reauth:${acc.id}` ? [Spinner(), t('account.reauthing')] : [uiIcon('externalLink', 10, '#ffffff'), ` ${t('account.reauth')}`])) : null,
-		acc.enabled && !acc.authRequired ? h(Button, {
+		acc.enabled && !acc.authRequired && !acc.credentialUnavailable ? h(Button, {
 			variant: 'default', size: 'sm', className: 'agy-btn',
 			style: { gap: '3px', fontSize: '11px', padding: '1px 6px', height: '22px', justifyContent: 'center' },
 			title: t('account.warmupTitle'),
 			disabled: accountActionBusy(acc, 'warmup'),
 			onClick: () => void handlers.warmupAccount(acc.id),
 		}, ...(loadingAction === `warmup:${acc.id}` ? [Spinner(), t('account.warmingUp')] : [uiIcon('flame', 10, '#f97316'), ` ${t('account.warmup')}`])) : null,
-		acc.enabled && !acc.authRequired && !isInUse ? h(Button, {
+		acc.enabled && !acc.authRequired && !acc.credentialUnavailable && !isInUse ? h(Button, {
 			variant: 'default', size: 'sm', className: 'agy-btn',
 			style: { gap: '3px', fontSize: '11px', padding: '1px 6px', height: '22px' },
 			title: t('account.setActive'),
