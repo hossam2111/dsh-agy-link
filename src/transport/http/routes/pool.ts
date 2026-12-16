@@ -260,6 +260,7 @@ function handlePoolRefreshQuota(services: HostServices, req: unknown, res: unkno
                 await catalog.warmAccounts(pool.getAccounts()).catch(() => undefined)
               }
             }
+            await services.recoverFallbackSessions?.().catch(() => undefined)
           })().catch(() => undefined)
           let releaseTimer: ReturnType<typeof setTimeout> | undefined
           const entry: Promise<void> = work.finally(() => {

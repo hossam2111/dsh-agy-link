@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { Context } from '@deepseek-ai/cordis'
@@ -62,6 +62,8 @@ test('status route filters catalogModels based on the active account capabilitie
   const pool = services.pool
   const accWithArgon = pool.createAccountSlot('dao')
   const accWithoutArgon = pool.createAccountSlot('ele')
+  // Windows readiness requires a stored credential for isolated slots.
+  for (const a of [accWithArgon, accWithoutArgon]) writeFileSync(join(a.dir, '.gemini', 'antigravity-cli', 'antigravity-oauth-token'), '{"token":{"refresh_token":"fake-test-only"}}')
 
   pool.updateAccountQuotas(accWithArgon.id, {
     google: { remainingFraction: 1 },

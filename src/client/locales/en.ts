@@ -122,6 +122,8 @@ export const en: AgyDictionary = {
   'config.showTranslateActionDesc': 'Show the "Translate to plain text" button under assistant messages',
   'config.poolWideCatalog': 'Pool-wide model catalog',
   'config.poolWideCatalogDesc': 'Show every model supported by any enabled account in the picker; the scheduler routes to an account that can serve it (default off: active account only)',
+  'config.autoFallbackModel': 'Auto model fallback',
+  'config.autoFallbackModelDesc': 'Automatically switch to another available model family (e.g. Gemini) when all accounts for the requested family (e.g. Claude) are exhausted or in cooldown',
   'config.on': 'On',
   'config.off': 'Off',
   'config.runtimeTitle': 'Runtime',

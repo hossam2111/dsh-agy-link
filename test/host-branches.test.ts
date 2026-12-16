@@ -13,7 +13,8 @@ import { SessionStore, SENT_IMAGE_IDS_MAX } from '../src/host/sessions.ts'
 import { mergeSentImageIds } from '../src/provider/finalize.ts'
 import { runBootHygiene } from '../src/host/boot-hygiene.ts'
 import type { HostServices } from '../src/host/services.ts'
-import { selectSessionAccount } from '../src/provider/account-selection.ts'
+import { recoverIdleFallbackSessions, selectSessionAccount } from '../src/provider/account-selection.ts'
+import { resolvePostSelectionEffort } from '../src/provider/effort-policy.ts'
 import type { AccountPoolManager } from '../src/host/pool.ts'
 import { agyFetch } from '../src/host/net.ts'
 import { defineAgyAskTool, resolveAskModel } from '../src/host/ask-tool.ts'
@@ -1401,5 +1402,433 @@ test('systemHome on darwin refuses creating stale disk file and aborts persist i
     restorePlat()
     restoreHome()
     rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('account-selection: cross-family fallback from anthropic prefers flagship google model supported by pool', async () => {
+  const fb = account('acc_google')
+  const pickedModels: Array<string | undefined> = []
+  const customPool = {
+    getAccounts: () => [fb],
+    getAccount: (id: string) => (id === fb.id ? fb : undefined),
+    isAccountEligible: (_a: ManagedAccount, f: string) => f === 'google',
+    selectAccount: (f: string, m?: string) => {
+      pickedModels.push(m)
+      return f === 'google' && m === 'gemini-4-hydrogen' ? fb : null
+    },
+    setActiveAccount: () => {},
+    getPoolData: () => ({ lastActiveAccountId: undefined }),
+    getEarliestResetCountdown: () => null,
+    explainIneligibility: (_a: ManagedAccount, f: string) => (f === 'google' ? null : 'quota'),
+  } as unknown as AccountPoolManager
+  const { deps } = selectionDeps(customPool)
+  const out = await selectSessionAccount({
+    deps,
+    cfg: cfgSelect({ autoFallbackModel: true }),
+    model: 'claude-opus-5-5',
+    isAux: false,
+    sessionKey: 's1',
+  })
+  assert.equal(out.account?.id, 'acc_google')
+  assert.equal(out.family, 'google')
+  assert.equal(out.activeModel, 'gemini-4-hydrogen')
+  assert.ok(pickedModels.includes('gemini-4-hydrogen'))
+})
+
+test('retry-policy: streamWithEffortRetry hops across multiple model-unsupported account refusals', async () => {
+  const { streamWithEffortRetry } = await import('../src/provider/retry-policy.ts')
+  let attempts = 0
+  let hops = 0
+  const chunks = []
+  for await (const c of streamWithEffortRetry(
+    {
+      learnEffortUnsupported: () => {},
+      onModelUnsupported: () => { hops += 1 },
+      streamAttempt: async function* () {
+        attempts += 1
+        if (attempts <= 2) {
+          yield { type: 'finish', reason: { kind: 'error', failure: { code: 'ELIGIBILITY', message: 'model "claude-opus-5-5" is not recognized as a known model' } } }
+          return
+        }
+        yield { type: 'text-delta', delta: 'ok' } as never
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      },
+    },
+    { model: 'claude-opus-5-5', messages: [] } as never,
+  )) {
+    chunks.push(c)
+  }
+  assert.equal(attempts, 3)
+  assert.equal(hops, 2)
+  assert.equal((chunks.at(-1) as { reason: { kind: string } }).reason.kind, 'stop')
+})
+
+test('account-selection: same-family fallback switches claude-opus-5-5 to claude-sonnet-5-5 before cross-family jump', async () => {
+  const acc = account('acc_sonnet')
+  const customPool = {
+    getAccounts: () => [acc],
+    getAccount: (id: string) => (id === acc.id ? acc : undefined),
+    isAccountEligible: (_a: ManagedAccount, f: string) => f === 'anthropic',
+    selectAccount: (f: string, m?: string) => (f === 'anthropic' && m === 'claude-sonnet-5-5' ? acc : null),
+    setActiveAccount: () => {},
+    getPoolData: () => ({ lastActiveAccountId: undefined }),
+    getEarliestResetCountdown: () => null,
+    explainIneligibility: () => 'quota',
+  } as unknown as AccountPoolManager
+  const { deps, synced } = selectionDeps(customPool)
+  const out = await selectSessionAccount({
+    deps,
+    cfg: cfgSelect({ autoFallbackModel: true }),
+    model: 'claude-opus-5-5',
+    isAux: false,
+    sessionKey: 's1',
+  })
+  assert.equal(out.account?.id, 'acc_sonnet')
+  assert.equal(out.family, 'anthropic')
+  assert.equal(out.activeModel, 'claude-sonnet-5-5')
+  assert.deepEqual(synced.at(-1), ['s1', 'claude-sonnet-5-5', undefined])
+})
+
+test('account-selection: argon exhaustion cascades across to google flagship', async () => {
+  const acc = account('acc_google')
+  const customPool = {
+    getAccounts: () => [acc],
+    getAccount: (id: string) => (id === acc.id ? acc : undefined),
+    isAccountEligible: (_a: ManagedAccount, f: string) => f === 'google',
+    selectAccount: (f: string, m?: string) => (f === 'google' && m === 'gemini-4-hydrogen' ? acc : null),
+    setActiveAccount: () => {},
+    getPoolData: () => ({ lastActiveAccountId: undefined }),
+    getEarliestResetCountdown: () => null,
+    explainIneligibility: () => 'quota',
+  } as unknown as AccountPoolManager
+  const { deps } = selectionDeps(customPool)
+  const out = await selectSessionAccount({
+    deps,
+    cfg: cfgSelect({ autoFallbackModel: true }),
+    model: 'gemini-4-argon',
+    isAux: false,
+    sessionKey: 's1',
+  })
+  assert.equal(out.account?.id, 'acc_google')
+  assert.equal(out.family, 'google')
+  assert.equal(out.activeModel, 'gemini-4-hydrogen')
+})
+
+test('retry-policy: 4-account pool grants 4 retries so all accounts plus cross-family fallback can run', async () => {
+  const { providerRetryPolicyFor } = await import('../src/provider/retry-policy.ts')
+  const fakePool = {
+    getAccounts: () => [account('1'), account('2'), account('3'), account('4')],
+  } as unknown as AccountPoolManager
+  const policy = providerRetryPolicyFor(fakePool)
+  assert.equal(policy.maxRetries, 4)
+})
+
+test('account-selection: recovers original model and effort when quota returns on another account', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-fb-recover-'))
+  try {
+    const store = new SessionStore(join(dir, 'sessions.json'))
+    const accSticky = account('acc_sticky')
+    const accOther = account('acc_other')
+    store.set('s1:acc_sticky', { conversationId: 'conv-1', lastMessageCount: 1, updatedAt: 100 })
+    let googleRecovered = false
+    const pool = {
+      getAccounts: () => [accSticky, accOther],
+      getAccount: (id: string) => (id === 'acc_sticky' ? accSticky : id === 'acc_other' ? accOther : undefined),
+      isAccountEligible: (_a: ManagedAccount, _f: string) => false,
+      isAccountEligibleForModel: (a: ManagedAccount, f: string) =>
+        (googleRecovered && a.id === 'acc_other' && f === 'google') || (a.id === 'acc_sticky' && f === 'anthropic'),
+      selectAccount: (f: string) => {
+        if (googleRecovered && f === 'google') return accOther
+        if (f === 'anthropic') return accSticky
+        return null
+      },
+      markAccountActive: () => {},
+      setActiveAccount: () => {},
+      getPoolData: () => ({ lastActiveAccountId: undefined }),
+      getEarliestResetCountdown: () => null,
+      explainIneligibility: () => 'quota',
+    } as unknown as AccountPoolManager
+    const synced: Array<[string, string, string | undefined]> = []
+    const deps = { pool, store, syncSessionModel: (s: string, m: string, e?: string) => synced.push([s, m, e]) }
+    const cfg = cfgSelect({ autoFallbackModel: true })
+
+    // Turn 1: google quota out -> falls back to claude-sonnet-5-5, saves desiredModel + effort
+    const fb = await selectSessionAccount({ deps, cfg, model: 'gemini-4-hydrogen', isAux: false, sessionKey: 's1', reasoningEffort: 'xhigh' })
+    assert.equal(fb.activeModel, 'claude-sonnet-5-5')
+    assert.deepEqual(synced.at(-1), ['s1', 'claude-sonnet-5-5', undefined])
+    assert.equal(store.getFallbackOrigin('s1')?.desiredModel, 'gemini-4-hydrogen')
+    assert.equal(store.getFallbackOrigin('s1')?.desiredEffort, 'xhigh')
+
+    // Turn 2: google quota returns on acc_other while s1 runs with synced fallback model
+    googleRecovered = true
+    const rec = await selectSessionAccount({ deps, cfg, model: 'claude-sonnet-5-5', isAux: false, sessionKey: 's1' })
+    assert.equal(rec.account?.id, 'acc_other')
+    assert.equal(rec.family, 'google')
+    assert.equal(rec.activeModel, 'gemini-4-hydrogen')
+    assert.equal(rec.restoredEffort, 'xhigh')
+    assert.equal(rec.recovered, true)
+    assert.deepEqual(synced.at(-1), ['s1', 'gemini-4-hydrogen', 'xhigh'])
+    assert.equal(store.getFallbackOrigin('s1'), undefined)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('account-selection: cascading fallback preserves desiredModel and steps up through intermediate rungs', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-fb-cascade-'))
+  try {
+    const store = new SessionStore(join(dir, 'sessions.json'))
+    const acc = account('acc_multi')
+    const avail = new Set<string>(['google:gemini-4-hydrogen', 'openai:gpt-oss-120b-medium'])
+    const pool = {
+      getAccounts: () => [acc],
+      getAccount: (id: string) => (id === acc.id ? acc : undefined),
+      isAccountEligible: () => true,
+      isAccountEligibleForModel: (_a: ManagedAccount, f: string, m?: string) => avail.has(`${f}:${m ?? ''}`),
+      selectAccount: (f: string, m?: string) => (avail.has(`${f}:${m ?? ''}`) ? acc : null),
+      markAccountActive: () => {},
+      setActiveAccount: () => {},
+      getPoolData: () => ({ lastActiveAccountId: undefined }),
+      getEarliestResetCountdown: () => null,
+      explainIneligibility: () => 'quota',
+    } as unknown as AccountPoolManager
+    const synced: Array<[string, string, string | undefined]> = []
+    const deps = { pool, store, syncSessionModel: (s: string, m: string, e?: string) => synced.push([s, m, e]) }
+    const cfg = cfgSelect({ autoFallbackModel: true })
+
+    // Turn 1: claude-opus-5-5 out -> falls back to gemini-4-hydrogen
+    const t1 = await selectSessionAccount({ deps, cfg, model: 'claude-opus-5-5', isAux: false, sessionKey: 's1' })
+    assert.equal(t1.activeModel, 'gemini-4-hydrogen')
+    assert.equal(store.getFallbackOrigin('s1')?.desiredModel, 'claude-opus-5-5')
+
+    // Turn 2: google also runs out -> cascades to gpt-oss-120b-medium, keeping original claude-opus-5-5
+    avail.delete('google:gemini-4-hydrogen')
+    const t2 = await selectSessionAccount({ deps, cfg, model: 'gemini-4-hydrogen', isAux: false, sessionKey: 's1' })
+    assert.equal(t2.activeModel, 'gpt-oss-120b-medium')
+    assert.equal(store.getFallbackOrigin('s1')?.desiredModel, 'claude-opus-5-5')
+    assert.equal(store.getFallbackOrigin('s1')?.fallbackModel, 'gpt-oss-120b-medium')
+
+    // Turn 3: google returns while anthropic still out -> steps up to gemini-4-hydrogen
+    avail.add('google:gemini-4-hydrogen')
+    const t3 = await selectSessionAccount({ deps, cfg, model: 'gpt-oss-120b-medium', isAux: false, sessionKey: 's1' })
+    assert.equal(t3.activeModel, 'gemini-4-hydrogen')
+    assert.equal(t3.recovered, true)
+    assert.equal(store.getFallbackOrigin('s1')?.desiredModel, 'claude-opus-5-5')
+    assert.equal(store.getFallbackOrigin('s1')?.fallbackModel, 'gemini-4-hydrogen')
+
+    // Turn 4: anthropic returns -> restores claude-opus-5-5 and clears origin
+    avail.add('anthropic:claude-opus-5-5')
+    const t4 = await selectSessionAccount({ deps, cfg, model: 'gemini-4-hydrogen', isAux: false, sessionKey: 's1' })
+    assert.equal(t4.activeModel, 'claude-opus-5-5')
+    assert.equal(t4.recovered, true)
+    assert.equal(store.getFallbackOrigin('s1'), undefined)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('account-selection: manual model change clears fallback origin and honors user choice', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-fb-manual-'))
+  try {
+    const store = new SessionStore(join(dir, 'sessions.json'))
+    const acc = account('acc_a')
+    const pool = {
+      getAccounts: () => [acc],
+      getAccount: () => acc,
+      isAccountEligible: () => true,
+      isAccountEligibleForModel: (_a: ManagedAccount, f: string) => f === 'openai',
+      selectAccount: (f: string) => (f === 'openai' || f === 'anthropic' ? acc : null),
+      markAccountActive: () => {},
+      setActiveAccount: () => {},
+      getPoolData: () => ({ lastActiveAccountId: undefined }),
+      getEarliestResetCountdown: () => null,
+      explainIneligibility: () => 'quota',
+    } as unknown as AccountPoolManager
+    store.setFallbackOrigin('s1', { desiredModel: 'gemini-4-hydrogen', fallbackModel: 'claude-sonnet-5-5', updatedAt: 1 })
+    const out = await selectSessionAccount({
+      deps: { pool, store },
+      cfg: cfgSelect({ autoFallbackModel: true }),
+      model: 'gpt-oss-120b-medium',
+      isAux: false,
+      sessionKey: 's1',
+    })
+    assert.equal(out.activeModel, 'gpt-oss-120b-medium')
+    assert.equal(out.recovered, undefined)
+    assert.equal(store.getFallbackOrigin('s1'), undefined)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('SessionStore: fallback-origins persists across instances without polluting sessions.all()', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-fb-store-'))
+  try {
+    const store1 = new SessionStore(join(dir, 'sessions.json'))
+    store1.set('s1:acc_a', { conversationId: 'c1', lastMessageCount: 1, updatedAt: 10 })
+    store1.setFallbackOrigin('s1', { desiredModel: 'gemini-4-hydrogen', desiredEffort: 'high', fallbackModel: 'gemini-3.8-flash', updatedAt: 20 })
+    assert.deepEqual(Object.keys(store1.all()), ['s1:acc_a'])
+
+    const store2 = new SessionStore(join(dir, 'sessions.json'))
+    assert.deepEqual(store2.getFallbackOrigin('s1'), {
+      desiredModel: 'gemini-4-hydrogen',
+      desiredEffort: 'high',
+      fallbackModel: 'gemini-3.8-flash',
+      updatedAt: 20,
+    })
+    assert.equal(store2.pruneStaleBindings(Date.now() + 1000), 1)
+    assert.equal(store2.getFallbackOrigin('s1'), undefined)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('account-selection: recoverIdleFallbackSessions restores matching sessions and clears mismatched manual picks', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-fb-idle-'))
+  try {
+    const store = new SessionStore(join(dir, 'sessions.json'))
+    const acc = account('acc_a')
+    const pool = {
+      getAccounts: () => [acc],
+      selectAccount: (f: string, m?: string) => (f === 'google' && m === 'gemini-4-hydrogen' ? acc : null),
+    } as unknown as AccountPoolManager
+    store.setFallbackOrigin('s_match', { desiredModel: 'gemini-4-hydrogen', desiredEffort: 'xhigh', fallbackModel: 'claude-sonnet-5-5', updatedAt: 1 })
+    store.setFallbackOrigin('s_manual', { desiredModel: 'gemini-4-hydrogen', fallbackModel: 'claude-sonnet-5-5', updatedAt: 2 })
+    store.setFallbackOrigin('s_unloaded', { desiredModel: 'gemini-4-hydrogen', fallbackModel: 'claude-sonnet-5-5', updatedAt: 3 })
+    const synced: Array<[string, string, string | undefined]> = []
+    const currentBySession: Record<string, string | undefined> = {
+      s_match: 'claude-sonnet-5-5',
+      s_manual: 'gpt-oss-120b-medium',
+      s_unloaded: undefined,
+    }
+    const count = await recoverIdleFallbackSessions({
+      deps: {
+        pool,
+        store,
+        syncSessionModel: (s, m, e) => synced.push([s, m, e]),
+        readSessionModel: (s) => currentBySession[s],
+      },
+      cfg: cfgSelect({ autoFallbackModel: true }),
+    })
+    assert.equal(count, 1)
+    assert.deepEqual(synced, [['s_match', 'gemini-4-hydrogen', 'xhigh']])
+    assert.equal(store.getFallbackOrigin('s_match'), undefined)
+    assert.equal(store.getFallbackOrigin('s_manual'), undefined)
+    assert.equal(store.getFallbackOrigin('s_unloaded')?.fallbackModel, 'claude-sonnet-5-5')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('effort-policy: resolvePostSelectionEffort restores desiredEffort and drops effort on non-Gemini recovery', () => {
+  assert.equal(
+    resolvePostSelectionEffort({
+      initialEffort: 'medium',
+      model: 'claude-sonnet-5-5',
+      activeModel: 'gemini-4-hydrogen',
+      restoredEffort: 'xhigh',
+      recovered: true,
+      requestedEffort: 'low',
+      pinLowEffort: false,
+      suppressEffort: false,
+      isUnsupported: () => false,
+    }),
+    'xhigh',
+  )
+  assert.equal(
+    resolvePostSelectionEffort({
+      initialEffort: 'medium',
+      model: 'gemini-3.8-flash',
+      activeModel: 'claude-opus-5-5',
+      recovered: true,
+      requestedEffort: 'medium',
+      pinLowEffort: false,
+      suppressEffort: false,
+      isUnsupported: () => false,
+    }),
+    undefined,
+  )
+})
+
+test('account-selection: google fallback ladder prefers Neon -> Carbon -> Hydrogen -> Flash', async () => {
+  const acc = account('acc_tiers')
+  const avail = new Set<string>([
+    'google:gemini-4-neon',
+    'google:gemini-4-carbon',
+    'google:gemini-4-hydrogen',
+  ])
+  const pool = {
+    getAccounts: () => [acc],
+    getAccount: () => acc,
+    isAccountEligible: () => true,
+    isAccountEligibleForModel: (_a: ManagedAccount, f: string, m?: string) => avail.has(`${f}:${m ?? ''}`),
+    selectAccount: (f: string, m?: string) => (avail.has(`${f}:${m ?? ''}`) ? acc : null),
+    markAccountActive: () => {},
+    setActiveAccount: () => {},
+    getPoolData: () => ({ lastActiveAccountId: undefined }),
+    getEarliestResetCountdown: () => null,
+    explainIneligibility: () => 'quota',
+  } as unknown as AccountPoolManager
+  const cfg = cfgSelect({ autoFallbackModel: true })
+
+  // 1. Cross-family fallback from Anthropic picks Gemini 4 Neon when Neon/Carbon/Hydrogen all exist.
+  const outNeon = await selectSessionAccount({
+    deps: selectionDeps(pool).deps,
+    cfg,
+    model: 'claude-sonnet-5-5',
+    isAux: false,
+    sessionKey: 's_neon',
+  })
+  assert.equal(outNeon.activeModel, 'gemini-4-neon')
+
+  // 2. When Neon is unavailable while Carbon and Hydrogen exist, same-family fallback picks Carbon before Hydrogen.
+  avail.delete('google:gemini-4-neon')
+  const outCarbon = await selectSessionAccount({
+    deps: selectionDeps(pool).deps,
+    cfg,
+    model: 'gemini-4-neon',
+    isAux: false,
+    sessionKey: 's_carbon',
+  })
+  assert.equal(outCarbon.activeModel, 'gemini-4-carbon')
+})
+
+test('account-selection: session stuck on Hydrogen steps up to Neon when Neon quota is available', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-fb-neon-stepup-'))
+  try {
+    const store = new SessionStore(join(dir, 'sessions.json'))
+    const acc = account('acc_g')
+    const pool = {
+      getAccounts: () => [acc],
+      getAccount: () => acc,
+      isAccountEligible: () => false,
+      isAccountEligibleForModel: (_a: ManagedAccount, f: string) => f === 'google',
+      selectAccount: (f: string, m?: string) => (f === 'google' && m === 'gemini-4-neon' ? acc : null),
+      markAccountActive: () => {},
+      setActiveAccount: () => {},
+      getPoolData: () => ({ lastActiveAccountId: undefined }),
+      getEarliestResetCountdown: () => null,
+      explainIneligibility: () => 'quota',
+    } as unknown as AccountPoolManager
+    store.setFallbackOrigin('s1', {
+      desiredModel: 'claude-sonnet-5-5',
+      desiredEffort: 'high',
+      fallbackModel: 'gemini-4-hydrogen',
+      updatedAt: Date.now(),
+    })
+    const synced: Array<[string, string, string | undefined]> = []
+    const out = await selectSessionAccount({
+      deps: { pool, store, syncSessionModel: (s, m, e) => synced.push([s, m, e]) },
+      cfg: cfgSelect({ autoFallbackModel: true }),
+      model: 'gemini-4-hydrogen',
+      isAux: false,
+      sessionKey: 's1',
+    })
+    assert.equal(out.activeModel, 'gemini-4-neon')
+    assert.equal(out.recovered, true)
+    assert.deepEqual(synced.at(-1), ['s1', 'gemini-4-neon', undefined])
+    assert.equal(store.getFallbackOrigin('s1')?.fallbackModel, 'gemini-4-neon')
+    assert.equal(store.getFallbackOrigin('s1')?.desiredModel, 'claude-sonnet-5-5')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
   }
 })

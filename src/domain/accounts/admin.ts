@@ -174,6 +174,9 @@ export class PoolAdmin {
         }
       }
     }
+    if (removed && (removed.systemHome || removed.id === 'acc_primary')) {
+      data.primaryDismissed = true
+    }
     if (data.primaryAccountId === id) {
       // Never promote an isolated account to "primary": the primary slot is
       // reserved for the system-HOME login and is re-bootstrapped on load.
@@ -442,6 +445,28 @@ export class PoolAdmin {
       cooldownUntil,
       reason,
       consecutiveFailures: failures,
+    }
+    // Immediately reflect hard quota exhaustion in the cached quota snapshot so
+    // the UI percentage drops to 0% right away instead of staying stale until
+    // the next background poll. Only update an already-tracked family row so we
+    // never invent a dedicated family (e.g. argon) that was never polled.
+    const existingQuota = acc.quotas?.[family]
+    const isQuotaExhaustion =
+      (parsedDuration !== undefined && parsedDuration > 60_000) ||
+      (serverResetTime !== undefined && cooldownUntil > Date.now() + 60_000) ||
+      /usage limit reached|5-hour.*limit|quota.*(?:reached|exhausted|exceeded)|out of quota/i.test(reason)
+    if (existingQuota && isQuotaExhaustion) {
+      const now = Date.now()
+      const resetIso = new Date(Math.max(now + 60_000, cooldownUntil - 10_000)).toISOString()
+      acc.quotas[family] = {
+        ...existingQuota,
+        remainingFraction: 0,
+        resetTime: resetIso,
+        updatedAt: now,
+        ...(existingQuota.models
+          ? { models: existingQuota.models.map((m) => ({ ...m, remainingFraction: 0, resetTime: resetIso })) }
+          : {}),
+      }
     }
     // If the failed account was the active one, advance to the next candidate immediately
     if (data.activeAccountIds?.[family] === id || data.lastActiveAccountId === id) {

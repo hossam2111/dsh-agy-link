@@ -122,6 +122,8 @@ export const es: AgyDictionary = {
   'config.showTranslateActionDesc': 'Muestra el botón «Traducir a lenguaje sencillo» bajo los mensajes del asistente',
   'config.poolWideCatalog': 'Catálogo de modelos de todo el pool',
   'config.poolWideCatalogDesc': 'Muestra en el selector todos los modelos admitidos por cualquier cuenta activa; el planificador elige la cuenta que puede servirlo (desactivado por defecto: solo la cuenta actual)',
+  'config.autoFallbackModel': 'Cambio automático de modelo',
+  'config.autoFallbackModelDesc': 'Cambia automáticamente a otra familia de modelos disponible (p. ej. Gemini) cuando todas las cuentas de la familia solicitada están agotadas o en espera',
   'config.on': 'Activado',
   'config.off': 'Desactivado',
   'config.runtimeTitle': 'Ejecución',

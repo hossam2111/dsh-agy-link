@@ -2,6 +2,7 @@
 // modal, and (on exactly one mounted header) hosts the modal portal. The header
 // is a READOUT, not a picker — it displays exactly the server-scheduled account.
 
+import { modelFamilyOf, type FamilyQuotaInfo, type ModelFamily } from '../../common/pool-types.ts';
 import { agyIcon } from '../icons.ts';
 import { h, useEffect, useRef, useState } from '../react.ts';
 import { isUiVisible, useAgyStatus } from '../status.ts';
@@ -63,14 +64,27 @@ export function createSessionStatus(locale: LocaleLike, SettingsSection: Setting
 		const displayAlias = activeAcc ? (activeAcc.defaultAlias || legacyDefault
 			? activeAcc.systemHome ? t('account.defaultAlias') : t('account.aliasDefault', { number: accounts.indexOf(activeAcc) + 1 })
 			: activeAcc.alias) : '';
-		const gFrac = activeAcc?.quotas?.google?.remainingFraction;
-		const activePct = typeof gFrac === 'number' && Number.isFinite(gFrac)
-			? Math.max(0, Math.min(100, Math.round(gFrac * 100)))
-			: null;
+		const tightestPct = (q?: FamilyQuotaInfo): number | null => {
+			if (!q) return null;
+			const fracs = [q.remainingFraction, q.weeklyFraction].filter(
+				(v): v is number => typeof v === 'number' && Number.isFinite(v),
+			);
+			if (fracs.length === 0) return null;
+			return Math.max(0, Math.min(100, Math.round(Math.min(...fracs) * 100)));
+		};
+		const lastFam = status?.lastRun?.model ? modelFamilyOf(status.lastRun.model) : 'google';
+		const targetFam: ModelFamily = lastFam !== 'unknown' && activeAcc?.quotas?.[lastFam] ? lastFam : 'google';
+		const activePct = tightestPct(activeAcc?.quotas?.[targetFam]) ?? tightestPct(activeAcc?.quotas?.google);
+		const geminiPct = tightestPct(activeAcc?.quotas?.google);
+		const claudePct = tightestPct(activeAcc?.quotas?.anthropic);
+		const quotaSummary = [
+			geminiPct !== null ? `Gemini ${geminiPct}%` : '',
+			claudePct !== null ? `Claude ${claudePct}%` : '',
+		].filter(Boolean).join(' · ');
 		// Only an ELIGIBLE account may be announced as "in use".
 		const activeEligible = activeAcc !== undefined && activeAcc.enabled && !activeAcc.authRequired;
 		const activeDetail = activeAcc !== undefined && activeEligible
-			? ` · ${t('status.inUse')}: ${displayAlias}${activeAcc.email ? ` (${activeAcc.email})` : ''}${activePct !== null ? ` · ${activePct}%` : ''}`
+			? ` · ${t('status.inUse')}: ${displayAlias}${activeAcc.email ? ` (${activeAcc.email})` : ''}${quotaSummary ? ` · ${quotaSummary}` : activePct !== null ? ` · ${activePct}%` : ''}`
 			: '';
 		const badgeTitle = status === null
 			? t('header.badgeLoading')

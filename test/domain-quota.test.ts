@@ -161,3 +161,120 @@ test('a genuinely dedicated Argon group is still detected by its name or bucket 
     'a description that merely lists Argon must not mark a dedicated pool',
   )
 })
+
+test('shared 3p-5h exhaustion clamps stub 1.0 per-model entries in buildFamilyQuotas', () => {
+  const now = Date.parse('2026-12-12T23:58:00Z')
+  const reset5h = '2026-12-13T03:55:29Z'
+  const resetWeekly = '2026-12-19T22:55:29Z'
+  const { familyQuotas } = buildFamilyQuotas({
+    summary: {
+      groups: [
+        {
+          displayName: 'Claude and GPT models',
+          buckets: [
+            { bucketId: '3p-weekly', window: 'weekly', remainingFraction: 0.5, resetTime: resetWeekly },
+            { bucketId: '3p-5h', window: '5h', remainingFraction: 0, resetTime: reset5h },
+          ],
+        },
+      ],
+    },
+    modelsCatalog: {
+      'claude-opus-5-5-high': {
+        displayName: 'Claude Opus 5.5 (High)',
+        quotaInfo: { remainingFraction: 1, resetTime: '2026-12-13T04:58:00Z' },
+      },
+    },
+    prevQuotas: {},
+    now,
+  })
+  assert.equal(familyQuotas.anthropic?.remainingFraction, 0)
+  assert.equal(familyQuotas.anthropic?.models?.[0]?.remainingFraction, 0)
+  assert.equal(familyQuotas.anthropic?.models?.[0]?.resetTime, reset5h)
+})
+
+test('per-model quota benching and clear-cooldown priority prefer healthy accounts', async () => {
+  const { isQuotaBenched, orderByExpiry } = await import('../src/domain/accounts/selection.ts')
+  const now = Date.parse('2026-12-12T23:58:00Z')
+  const futureReset = '2026-12-13T03:55:29Z'
+
+  const partial = {
+    id: 'acc_partial',
+    alias: 'partial',
+    dir: '',
+    enabled: true,
+    createdAt: 1,
+    cooldowns: {},
+    quotas: {
+      anthropic: {
+        remainingFraction: 0.8,
+        resetTime: futureReset,
+        models: [
+          { modelId: 'claude-opus-5-5-high', remainingFraction: 0, resetTime: futureReset },
+          { modelId: 'claude-sonnet-5-5-high', remainingFraction: 0.8, resetTime: futureReset },
+        ],
+      },
+    },
+  }
+  assert.equal(isQuotaBenched(partial, 'anthropic', now, 'claude-opus-5-5'), true, 'drained opus model is benched')
+  assert.equal(isQuotaBenched(partial, 'anthropic', now, 'claude-sonnet-5-5'), false, 'healthy sonnet sibling remains eligible')
+
+  const drainedCleared = {
+    id: 'acc_drained',
+    alias: 'drained',
+    dir: '',
+    enabled: true,
+    createdAt: 1,
+    cooldowns: {},
+    quotaGateClearedAt: { anthropic: now },
+    quotas: {
+      anthropic: {
+        remainingFraction: 0,
+        resetTime: '2026-12-13T03:00:00Z',
+        weeklyFraction: 0.5,
+        weeklyResetTime: '2026-12-19T00:00:00Z',
+        updatedAt: now - 1000,
+      },
+    },
+  }
+  const healthy = {
+    id: 'acc_healthy',
+    alias: 'healthy',
+    dir: '',
+    enabled: true,
+    createdAt: 2,
+    cooldowns: {},
+    quotas: {
+      anthropic: {
+        remainingFraction: 1,
+        resetTime: '2026-12-13T04:58:00Z',
+        weeklyFraction: 1,
+        weeklyResetTime: '2026-12-19T23:00:00Z',
+        updatedAt: now,
+      },
+    },
+  }
+  const ordered = orderByExpiry([drainedCleared, healthy], [drainedCleared, healthy], 'anthropic', undefined, now)
+  assert.equal(ordered[0]?.id, 'acc_healthy', 'healthy account must beat drained account even after /agy clear-cooldown')
+})
+
+test('recordFailure immediately drops existing family quota to 0% on quota-exhausted 429s', async () => {
+  const { AccountPoolManager } = await import('../src/host/pool.ts')
+  const dir = mkdtempSync(join(tmpdir(), 'agy-429-zero-'))
+  try {
+    const pool = new AccountPoolManager(dir)
+    const acc = pool.getAccounts()[0]!
+    pool.updateAccountQuotas(acc.id, {
+      anthropic: {
+        remainingFraction: 0.75,
+        weeklyFraction: 0.9,
+        models: [{ modelId: 'claude-opus-5-5-high', remainingFraction: 0.75 }],
+      },
+    })
+    pool.recordFailure(acc.id, 'anthropic', 'RESOURCE_EXHAUSTED (code 429): 5-hour third-party usage limit reached. Resets in 3h10m0s.')
+    const updated = pool.getAccount(acc.id)!
+    assert.equal(updated.quotas.anthropic?.remainingFraction, 0, 'family remainingFraction must immediately drop to 0 on 429 exhaustion')
+    assert.equal(updated.quotas.anthropic?.models?.[0]?.remainingFraction, 0, 'model row must also clamp to 0')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

@@ -219,19 +219,19 @@ export function renderFamilyQuotaBar(
 	const pct5h = has5h ? Math.max(0, Math.min(100, Math.round(info!.remainingFraction! * 100))) : -1;
 	const cdNote = inCooldown ? t('account.localCooldown') : '';
 	const w5h = formatQuotaWindow(t, info?.resetTime);
-	const expiredFull5h = w5h.expired && has5h && pct5h >= 100;
+	const expired5h = w5h.expired && has5h;
 
 	// Weekly limit
 	const hasWeekly = typeof info?.weeklyFraction === 'number' && Number.isFinite(info.weeklyFraction);
 	const pctWeekly = hasWeekly ? Math.max(0, Math.min(100, Math.round(info!.weeklyFraction! * 100))) : -1;
 	const wWeekly = formatQuotaWindow(t, info?.weeklyResetTime);
-	const expiredFullWeekly = wWeekly.expired && hasWeekly && pctWeekly >= 100;
+	const expiredWeekly = wWeekly.expired && hasWeekly;
 
 	const c5h = getQuotaColors(pct5h);
 	const cWeekly = getQuotaColors(pctWeekly);
 
-	const note5h = w5h.resetText ? w5h.resetText + cdNote : expiredFull5h ? t('quota.windowReset') + cdNote : cdNote.replace(/^ · /, '');
-	const noteWeekly = wWeekly.resetText ? wWeekly.resetText : expiredFullWeekly ? t('quota.windowReset') : '';
+	const note5h = w5h.resetText ? w5h.resetText + cdNote : expired5h ? t('quota.windowReset') + cdNote : cdNote.replace(/^ · /, '');
+	const noteWeekly = wWeekly.resetText ? wWeekly.resetText : expiredWeekly ? t('quota.windowReset') : '';
 
 	return h('div', { style: { margin: '4px 0', padding: '5px 8px', background: 'var(--agy-bg-subbox)', borderRadius: '6px', border: '1px solid var(--agy-border-box)' } },
 		h('div', { style: { display: 'flex', alignItems: 'center', gap: '5px', fontWeight: 700, fontSize: '12px', marginBottom: '3px', color: 'var(--agy-text-primary)' } },

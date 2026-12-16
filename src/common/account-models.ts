@@ -108,6 +108,52 @@ function pickQuotaStats(matches: readonly ModelQuotaInfo[]): { remainingFraction
   }
 }
 
+function bindingFamilyCap(
+  acc: ManagedAccount,
+  family: ModelFamily,
+): { remainingFraction?: number; resetTime?: string } {
+  const bucket = acc.quotas?.[family] ?? (family === 'argon' ? acc.quotas?.google : undefined)
+  if (!bucket) return {}
+  const candidates: Array<{ frac: number; reset?: string }> = []
+  if (typeof bucket.remainingFraction === 'number' && Number.isFinite(bucket.remainingFraction)) {
+    candidates.push({ frac: bucket.remainingFraction, ...(bucket.resetTime ? { reset: bucket.resetTime } : {}) })
+  }
+  if (typeof bucket.weeklyFraction === 'number' && Number.isFinite(bucket.weeklyFraction)) {
+    candidates.push({ frac: bucket.weeklyFraction, ...(bucket.weeklyResetTime ? { reset: bucket.weeklyResetTime } : {}) })
+  }
+  if (candidates.length === 0) {
+    const reset = bucket.resetTime || bucket.weeklyResetTime || undefined
+    return reset ? { resetTime: reset } : {}
+  }
+  let tightest = candidates[0]!
+  for (let i = 1; i < candidates.length; i++) {
+    if (candidates[i]!.frac < tightest.frac) tightest = candidates[i]!
+  }
+  return {
+    remainingFraction: tightest.frac,
+    ...(tightest.reset ? { resetTime: tightest.reset } : {}),
+  }
+}
+
+function clampStatsToFamilyCap(
+  stats: { remainingFraction?: number; resetTime?: string },
+  cap: { remainingFraction?: number; resetTime?: string },
+): { remainingFraction?: number; resetTime?: string } {
+  if (cap.remainingFraction === undefined) {
+    return stats.remainingFraction === undefined && !stats.resetTime && cap.resetTime
+      ? { resetTime: cap.resetTime }
+      : stats
+  }
+  if (stats.remainingFraction === undefined || cap.remainingFraction < stats.remainingFraction) {
+    const reset = cap.resetTime ?? stats.resetTime
+    return {
+      remainingFraction: cap.remainingFraction,
+      ...(reset ? { resetTime: reset } : {}),
+    }
+  }
+  return stats
+}
+
 function projectFromAuthoritativeCatalog(
   acc: ManagedAccount,
   catalogModels: readonly AccountModelCatalogItem[],
@@ -131,20 +177,7 @@ function projectFromAuthoritativeCatalog(
       })
       .map(({ model }) => model)
 
-    let stats = pickQuotaStats(matched)
-    if (stats.remainingFraction === undefined && !stats.resetTime) {
-      const bucket = acc.quotas?.[family] ?? (family === 'argon' ? acc.quotas?.google : undefined)
-      const frac = typeof bucket?.remainingFraction === 'number'
-        ? bucket.remainingFraction
-        : typeof bucket?.weeklyFraction === 'number'
-          ? bucket.weeklyFraction
-          : undefined
-      const reset = bucket?.resetTime || bucket?.weeklyResetTime || undefined
-      stats = {
-        ...(frac === undefined ? {} : { remainingFraction: frac }),
-        ...(reset ? { resetTime: reset } : {}),
-      }
-    }
+    const stats = clampStatsToFamilyCap(pickQuotaStats(matched), bindingFamilyCap(acc, family))
     rows.push({
       id,
       name,
@@ -200,15 +233,23 @@ function projectFromQuotaFallback(acc: ManagedAccount): AccountModelDisplayItem[
     if (!item.resetTime && model.resetTime) item.resetTime = model.resetTime
   }
 
-  return items.map((item) => ({
-    id: item.id,
-    name: item.name,
-    family: item.family,
-    familyLabel: familyLabelOf(item.family),
-    efforts: normalizeEfforts(item.efforts),
-    ...(item.remainingFraction === undefined ? {} : { remainingFraction: item.remainingFraction }),
-    ...(item.resetTime ? { resetTime: item.resetTime } : {}),
-  }))
+  return items.map((item) => {
+    const stats = clampStatsToFamilyCap(
+      {
+        ...(item.remainingFraction === undefined ? {} : { remainingFraction: item.remainingFraction }),
+        ...(item.resetTime ? { resetTime: item.resetTime } : {}),
+      },
+      bindingFamilyCap(acc, item.family),
+    )
+    return {
+      id: item.id,
+      name: item.name,
+      family: item.family,
+      familyLabel: familyLabelOf(item.family),
+      efforts: normalizeEfforts(item.efforts),
+      ...stats,
+    }
+  })
 }
 
 /**

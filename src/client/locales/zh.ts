@@ -122,6 +122,8 @@ export const zh = {
   'config.showTranslateActionDesc': '在助理消息下方操作栏显示「译成人话」按钮',
   'config.poolWideCatalog': '号池全量模型并集',
   'config.poolWideCatalogDesc': '在模型选择器展示所有启用账号支持的模型；选中后自动路由到支持该模型的账号（默认关闭：只显示当前账号的模型）',
+  'config.autoFallbackModel': '额度耗尽自动切换模型',
+  'config.autoFallbackModelDesc': '当所选模型家族（如 Claude）在所有账号上都额度耗尽或冷却时，自动切换到仍有额度的其他模型家族（如 Gemini）继续运行',
   'config.on': '开启',
   'config.off': '关闭',
   'config.runtimeTitle': '运行方式',

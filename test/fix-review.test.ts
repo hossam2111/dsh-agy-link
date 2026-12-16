@@ -157,7 +157,7 @@ describe('pool hardening', () => {
 
 	test('entry points quarantine add-account slots until login verifies them', () => {
 		const base = mkdtempSync(join(tmpdir(), 'agy-pool-authflag-'))
-		const pool = new AccountPoolManager(base)
+		const pool = new AccountPoolManager(base, () => true)
 		const acc = pool.createAccountSlot('fresh')
 		// The factory itself stays neutral (scheduling tests rely on that);
 		// /agy add-account and POST /pool/add mark the slot after creation.

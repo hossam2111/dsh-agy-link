@@ -439,6 +439,8 @@ export interface AccountPoolData {
   activeAccountId?: string
   /** Detected system-wide or plugin-configured default proxy URL */
   systemProxy?: string
+  /** True after the user explicitly deleted the system-HOME primary slot so startup won't re-create it. */
+  primaryDismissed?: boolean
   accounts: ManagedAccount[]
 }
 

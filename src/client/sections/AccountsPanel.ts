@@ -125,6 +125,11 @@ export function AccountsPanel(props: AccountsPanelProps): unknown {
 				renderQuotaBar('Gemini', 'google', acc),
 				// Argon is gated on the data itself: free and legacy plans never see an empty panel.
 				acc.quotas.argon ? renderQuotaBar('Argon', 'argon', acc) : null,
+				!isExpanded && (
+					(typeof acc.quotas.anthropic?.remainingFraction === 'number' && acc.quotas.anthropic.remainingFraction <= 0.10) ||
+					(typeof acc.quotas.anthropic?.weeklyFraction === 'number' && acc.quotas.anthropic.weeklyFraction <= 0.05) ||
+					(acc.cooldowns.anthropic !== undefined && acc.cooldowns.anthropic.cooldownUntil > Date.now())
+				) ? renderQuotaBar('Claude', 'anthropic', acc) : null,
 				h(Button, {
 					variant: 'dashed',
 					style: {

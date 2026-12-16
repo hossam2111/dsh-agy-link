@@ -9,6 +9,8 @@
 //
 // Moved out of src/host/adapter.ts unchanged; the adapter keeps its public
 // effort methods as one-line delegates.
+import { LlmError } from '@deepseek-ai/dsh-llm'
+import { Err } from '../common/types.ts'
 
 /** Same-model comparison that ignores a provider prefix and case. */
 export function sameModelId(a: string, b: string): boolean {
@@ -113,4 +115,76 @@ export class EffortPolicy {
     }
     return this.cache
   }
+}
+
+export interface InitialEffortInput {
+  model: string
+  defaultModel: string
+  entryEfforts?: readonly string[] | null
+  defaultEffort?: string
+  requestedEffort?: string
+  pinLowEffort: boolean
+  suppressEffort: boolean
+  isUnsupported: (model: string) => boolean
+}
+
+export function resolveInitialEffort(input: InitialEffortInput): string | undefined {
+  const { model, defaultModel, entryEfforts, defaultEffort, requestedEffort, pinLowEffort, suppressEffort, isUnsupported } = input
+  const isGemini = (model === '' ? defaultModel : model).toLowerCase().startsWith('gemini')
+  if (!isGemini || suppressEffort || isUnsupported(model)) return undefined
+  if (pinLowEffort) return 'low'
+  if (requestedEffort !== undefined) {
+    if (entryEfforts === null) {
+      throw new LlmError('model ' + model + ' has no selectable reasoning efforts', Err.UNSUPPORTED_REASONING_EFFORT)
+    }
+    if (entryEfforts && !entryEfforts.includes(requestedEffort)) {
+      throw new LlmError('reasoning effort ' + requestedEffort + ' is not supported by ' + model, Err.UNSUPPORTED_REASONING_EFFORT)
+    }
+    return requestedEffort
+  }
+  return entryEfforts ? defaultEffort : undefined
+}
+
+export interface PostSelectionEffortInput {
+  initialEffort: string | undefined
+  model: string
+  activeModel: string
+  restoredEffort?: string
+  recovered?: boolean
+  requestedEffort?: string
+  entryEfforts?: readonly string[] | null
+  defaultEffort?: string
+  pinLowEffort: boolean
+  suppressEffort: boolean
+  isUnsupported: (model: string) => boolean
+}
+
+export function resolvePostSelectionEffort(input: PostSelectionEffortInput): string | undefined {
+  const {
+    initialEffort,
+    model,
+    activeModel,
+    restoredEffort,
+    recovered,
+    requestedEffort,
+    entryEfforts,
+    defaultEffort,
+    pinLowEffort,
+    suppressEffort,
+    isUnsupported,
+  } = input
+  if (suppressEffort || activeModel === '' || activeModel === model) return initialEffort
+  const isGemini = activeModel.toLowerCase().startsWith('gemini')
+  if (!isGemini) return undefined
+  if (recovered) {
+    if (isUnsupported(activeModel)) return undefined
+    if (restoredEffort !== undefined) return pinLowEffort ? 'low' : restoredEffort
+    if (pinLowEffort) return 'low'
+    return entryEfforts ? defaultEffort : undefined
+  }
+  if (requestedEffort === undefined && !isUnsupported(activeModel)) {
+    if (pinLowEffort) return 'low'
+    if (entryEfforts) return defaultEffort
+  }
+  return initialEffort
 }

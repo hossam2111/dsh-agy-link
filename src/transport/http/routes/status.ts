@@ -74,6 +74,7 @@ function handleStatus(services: HostServices, req: unknown, res: unknown): void 
           showHeaderBadge: cfg.showHeaderBadge,
           showTranslateAction: cfg.showTranslateAction,
           poolWideCatalog: cfg.poolWideCatalog,
+          autoFallbackModel: cfg.autoFallbackModel,
           imageModel: cfg.imageModel,
           imageEffort: cfg.imageEffort,
           imageOutputDir: cfg.imageOutputDir,

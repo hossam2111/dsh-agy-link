@@ -304,6 +304,25 @@ test('SessionStatus SSR renders quota %, colors, dormant & modal states, and sta
     } as never)
     assert.match(renderToStaticMarkup(R.createElement(Badge, null) as never), /35%/)
 
+    publishStatusSnapshot({
+      lastRun: { ok: false, code: 'RATE_LIMIT', durationMs: 100, model: 'claude-opus-5-5' },
+      pool: {
+        mode: 'sequential',
+        primaryAccountId: 'acc_1',
+        activeAccountId: 'acc_1',
+        accounts: [{
+          id: 'acc_1', alias: 'Main', dir: '', enabled: true, createdAt: 1, authRequired: false, cooldowns: {},
+          quotas: {
+            google: { remainingFraction: 0.96, weeklyFraction: 0.75 },
+            anthropic: { remainingFraction: 0, weeklyFraction: 0.5 },
+          },
+        }],
+      },
+    } as never)
+    const claudeHtml = renderToStaticMarkup(R.createElement(Badge, null) as never)
+    assert.match(claudeHtml, /0%/, 'header badge must reflect active anthropic family quota when running Claude')
+    assert.match(claudeHtml, /Gemini 75% · Claude 0%/)
+
     // Exercise api.ts + status.ts polling / ETag 304 + hidden skip + focus wake
     let fetchCalls = 0
     const origFetch = win.fetch

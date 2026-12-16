@@ -1251,3 +1251,24 @@ test('a rejected slot write refuses the run instead of spending the installed ac
     for (const d of [baseDir, homeDir]) rmSync(d, { recursive: true, force: true })
   }
 })
+
+
+test('secondary isolated accounts can run without a primary credential when no systemHome account exists', async () => {
+  const baseDir = tmp('agy-noprimary-')
+  const homeDir = tmp('agy-noprimary-home-')
+  try {
+    const accDir = tmp('agy-noprimary-acc-')
+    writeAccountToken(accDir, tokenDoc('SECONDARY'))
+    const io = memoryIo(undefined)
+    const sec = account('sec', accDir, { email: 'sec@example.com' })
+    const pool = fakePool([sec])
+    const lease = await acquireCredentialSlot(sec, pool, { baseDir, homeDir, io, log: () => {} })
+    assert.ok(lease)
+    assert.equal(credentialFingerprint(io.current), 'r:SECONDARY')
+    assert.equal(readPrimaryCredential(baseDir), null)
+    lease.release()
+    assert.equal(credentialSlotMutex.pending, 0)
+  } finally {
+    for (const d of [baseDir, homeDir]) rmSync(d, { recursive: true, force: true })
+  }
+})

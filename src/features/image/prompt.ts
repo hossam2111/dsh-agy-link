@@ -92,7 +92,8 @@ export function parseImageReply(text: string): { path?: string; error?: string }
   return out
 }
 
-const IMAGE_PATH_RE = /(?<![\w:/])(?:file:\/\/)?(?:\/|~\/)[^\s"'`<>|]+?\.(?:png|jpe?g|webp|gif)\b/gi
+// POSIX (`/x`, `~/x`) and Windows drive (`C:\x`, `C:/x`) paths, optionally as `file://` URLs.
+const IMAGE_PATH_RE = /(?<![\w:/\\])(?:file:\/\/)?(?:\/|~\/|[A-Za-z]:[\\/])[^\s"'`<>|]+?\.(?:png|jpe?g|webp|gif)\b/gi
 
 /** Every image path mentioned in free text (absolute or `file://`). */
 export function extractImagePaths(text: string): string[] {
@@ -100,6 +101,8 @@ export function extractImagePaths(text: string): string[] {
   const seen = new Set<string>()
   for (const m of text.matchAll(IMAGE_PATH_RE)) {
     let p = m[0].trim().replace(/^file:\/\//, '')
+    // `file:///C:/x.png` leaves `/C:/x.png`; drop the slash before the drive.
+    if (/^\/[A-Za-z]:[\\/]/.test(p)) p = p.slice(1)
     if (p.startsWith('~/')) p = join(homedir(), p.slice(2))
     if (!isAbsolute(p)) continue
     if (seen.has(p)) continue

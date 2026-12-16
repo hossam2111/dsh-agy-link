@@ -168,3 +168,27 @@ test('accountSupportsModel recognizes CLI orchestrator models and -xhigh/-tiered
   assert.equal(accountSupportsModel(proAcc, 'gemini-pro-orchestrator-g1-pro', null, staleCat), true)
   assert.equal(accountSupportsModel(freeAcc, 'gemini-pro-orchestrator-neon', null, staleCat), false)
 })
+
+test('buildAccountModelRows clamps unmetered 1.0 model stubs down to exhausted family 5h/weekly limits', () => {
+  const acc = baseAccount({
+    quotas: {
+      anthropic: {
+        remainingFraction: 0,
+        resetTime: '2026-12-13T03:55:29Z',
+        weeklyFraction: 0.5,
+        weeklyResetTime: '2026-12-19T22:55:29Z',
+        models: [
+          { modelId: 'claude-opus-5-5-high', displayName: 'Claude Opus 5.5 (High)', remainingFraction: 1, resetTime: '2026-12-13T04:58:09Z' },
+          { modelId: 'claude-sonnet-5-5-low', displayName: 'Claude Sonnet 5.5 (Low)', remainingFraction: 1, resetTime: '2026-12-13T04:58:09Z' },
+        ],
+      },
+    },
+  })
+  const rows = buildAccountModelRows(acc, [
+    { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', efforts: ['low', 'medium', 'high'] },
+    { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5', efforts: ['low', 'medium', 'high'] },
+  ])
+  assert.equal(rows[0]!.remainingFraction, 0, 'opus must reflect shared 5h exhaustion instead of stub 1.0')
+  assert.equal(rows[0]!.resetTime, '2026-12-13T03:55:29Z')
+  assert.equal(rows[1]!.remainingFraction, 0, 'sonnet must reflect shared 5h exhaustion instead of stub 1.0')
+})

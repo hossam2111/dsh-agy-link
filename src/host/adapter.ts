@@ -12,7 +12,7 @@ import type { AgyGenerateOptions } from '../common/protocol.ts'
 import { resolveCallContext, effectivePermissionMode } from '../provider/call-context.ts'
 import { purposePolicy } from '../provider/purpose-policy.ts'
 import { driveSpan as driveSpanImpl } from '../provider/span.ts'
-import { EffortPolicy } from '../provider/effort-policy.ts'
+import { EffortPolicy, resolveInitialEffort, resolvePostSelectionEffort } from '../provider/effort-policy.ts'
 import { FailoverBudget } from '../provider/failover-budget.ts'
 import { SpawnLimiter } from '../provider/spawn-limiter.ts'
 import { listAvailableModels, resolveModelInfo, type ModelResolutionDeps } from '../provider/model-resolution.ts'
@@ -304,31 +304,17 @@ export class AgyAdapter extends LlmAdapter {
     const rawModel = options.model
     const model = resolveModelSlug(rawModel)
     const entry = findEntry(catalog, model)
-    const isGemini = (model === '' ? cfg.defaultModel : model).toLowerCase().startsWith('gemini')
     // The catalog is advisory (the fallback list may be stale): accept unknown
     // ids, but validate explicit reasoning efforts against known entries.
-    let effort: string | undefined
-    if (isGemini && !suppressEffort) {
-      if (this.isEffortUnsupported(model)) {
-        // agy told us this model takes no --effort (issue #67). Asking again
-        // would fail the whole invocation, so the flag is dropped silently —
-        // the requested level is simply not selectable on this agy build.
-        effort = undefined
-      } else if (policy.pinLowEffort) {
-        effort = 'low'
-      } else if (options.reasoningEffort !== undefined) {
-        const wanted = String(options.reasoningEffort)
-        if (entry && entry.efforts === null) {
-          throw new LlmError('model ' + model + ' has no selectable reasoning efforts', Err.UNSUPPORTED_REASONING_EFFORT)
-        }
-        if (entry && entry.efforts && !entry.efforts.includes(wanted)) {
-          throw new LlmError('reasoning effort ' + wanted + ' is not supported by ' + model, Err.UNSUPPORTED_REASONING_EFFORT)
-        }
-        effort = wanted
-      } else if (entry && entry.efforts) {
-        effort = defaultEffortFor(entry, cfg)
-      }
-    }
+    let effort = resolveInitialEffort({
+      model,
+      defaultModel: cfg.defaultModel,
+      ...(entry ? { entryEfforts: entry.efforts, defaultEffort: defaultEffortFor(entry, cfg) } : {}),
+      ...(options.reasoningEffort === undefined ? {} : { requestedEffort: String(options.reasoningEffort) }),
+      pinLowEffort: policy.pinLowEffort,
+      suppressEffort,
+      isUnsupported: (m) => this.isEffortUnsupported(m),
+    })
 
     // ---- prompt assembly (ADR-7) is handled by buildPromptPlan below ----
     const messages = options.messages
@@ -369,6 +355,19 @@ export class AgyAdapter extends LlmAdapter {
     const account = selection.account
     let family = selection.family
     let activeModel = selection.activeModel
+    const activeEntry = activeModel !== '' && activeModel !== model ? findEntry(catalog, activeModel) : undefined
+    effort = resolvePostSelectionEffort({
+      initialEffort: effort,
+      model,
+      activeModel,
+      ...(selection.restoredEffort === undefined ? {} : { restoredEffort: selection.restoredEffort }),
+      ...(selection.recovered ? { recovered: true } : {}),
+      ...(options.reasoningEffort === undefined ? {} : { requestedEffort: String(options.reasoningEffort) }),
+      ...(activeEntry ? { entryEfforts: activeEntry.efforts, defaultEffort: defaultEffortFor(activeEntry, cfg) } : {}),
+      pinLowEffort: policy.pinLowEffort,
+      suppressEffort,
+      isUnsupported: (m) => this.isEffortUnsupported(m),
+    })
     // The account is final here: record it as *the* in-use account so the
     // console shows exactly one badge (per-family pointers may point at
     // families the user is not currently running).

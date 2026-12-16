@@ -326,10 +326,10 @@ test('sweepAccountsByEgress: concurrency 1 keeps the background sweep strictly s
   assert.deepEqual(order, ['b0', 'b1', 'b2'], 'and it must keep pool order')
 })
 
-test('refreshAllQuotas(true) refreshes same-egress accounts with bounded parallelism', async () => {
+test('refreshAllQuotas(true) refreshes same-egress accounts with bounded parallelism', { skip: process.platform === 'win32' && 'Windows force sweeps are intentionally sequential' }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'agy-quota-sweep-'))
   try {
-    const pool = new AccountPoolManager(dir)
+    const pool = new AccountPoolManager(dir, () => true)
     pool.setAccountEnabled('acc_primary', false)
     const ids: string[] = []
     for (const label of ['s1', 's2', 's3', 's4']) {

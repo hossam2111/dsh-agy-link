@@ -343,6 +343,7 @@ export function apply(ctx: Context, entryConfig: Record<string, unknown> = {}): 
         await quota.refreshAllQuotas()
         const nextArgon = pool.getAccounts().map((a) => Boolean(a.quotas?.argon)).join(',')
         if (prevArgon !== nextArgon) notifyPicker()
+        await services.recoverFallbackSessions().catch(() => undefined)
       })().catch(() => undefined)
     }
     const boot = setTimeout(refresh, 5_000)

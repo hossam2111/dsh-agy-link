@@ -1043,3 +1043,14 @@ test('manual setActiveAccount overrides stale session stickyAccount and never fl
   assert.equal(res.account?.id, acc2.id, 'manual account switch must override older session sticky binding')
   assert.equal(pool.getActiveAccountId('google'), acc2.id, 'active account must remain acc2')
 })
+
+
+test('deleting acc_primary sets primaryDismissed so reload does not resurrect it when other accounts exist', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-pool-dismiss-primary-'))
+  const pool = new AccountPoolManager(dir)
+  const backup = pool.createAccountSlot('Backup 1')
+  assert.equal(pool.deleteAccount('acc_primary'), true)
+  assert.equal(pool.getPoolData().primaryDismissed, true)
+  const reloaded = new AccountPoolManager(dir)
+  assert.deepEqual(reloaded.getAccounts().map((a) => a.id), [backup.id])
+})

@@ -412,18 +412,23 @@ class SlotAcquire {
 
   private async finish(): Promise<SlotLease> {
     try {
-      const primary = await resolvePrimaryCredentialAt(this.pool, {
-        baseDir: this.baseDir,
-        homeDir: this.homeDir,
-        platform: this.io,
-        log: this.log,
-        ...(this.proxyUrl === undefined ? {} : { proxyUrl: this.proxyUrl }),
-        ...(this.force === undefined ? {} : { force: this.force }),
-      })
+      const accounts = this.pool?.getAccounts() ?? []
+      const hasPrimaryAccount =
+        this.isPrimarySlot || accounts.length === 0 || accounts.some((a) => Boolean(a.systemHome) || a.id === 'acc_primary')
+      const primary = hasPrimaryAccount
+        ? await resolvePrimaryCredentialAt(this.pool, {
+            baseDir: this.baseDir,
+            homeDir: this.homeDir,
+            platform: this.io,
+            log: this.log,
+            ...(this.proxyUrl === undefined ? {} : { proxyUrl: this.proxyUrl }),
+            ...(this.force === undefined ? {} : { force: this.force }),
+          })
+        : null
       const accountFile = accountTokenFilePath(this.account, this.homeDir)
       const accountRaw = readTokenFileRaw(accountFile)
 
-      if (!primary) {
+      if (!primary && hasPrimaryAccount) {
         this.done()
         throw new SlotUnavailableError(
           'Cannot verify the primary Antigravity credential, so the Windows credential slot cannot be ' +
@@ -432,7 +437,7 @@ class SlotAcquire {
         )
       }
 
-      if (this.isPrimarySlot) return this.primaryLease(primary)
+      if (this.isPrimarySlot && primary) return this.primaryLease(primary)
 
       await this.drainPrimaryFastRuns()
       const checked = this.validateSecondary(primary, accountRaw)
@@ -498,7 +503,7 @@ class SlotAcquire {
   }
 
   private validateSecondary(
-    primary: PrimaryCredential,
+    primary: PrimaryCredential | null,
     accountRaw: string | null,
   ): { accountRaw: string; fingerprint: string } {
     if (!accountRaw) {
@@ -517,7 +522,7 @@ class SlotAcquire {
     // Guard against the historical corruption: a secondary whose file was
     // overwritten with the primary's credential would otherwise run as the
     // primary and quietly spend the primary's quota.
-    if (sameCredentialGrant(accountRaw, primary.raw)) {
+    if (primary && sameCredentialGrant(accountRaw, primary.raw)) {
       this.done()
       throw new SlotUnavailableError(
         `Account ${this.account.alias || this.account.id} holds the SAME credential as the primary account — ` +
@@ -529,7 +534,7 @@ class SlotAcquire {
 
   /** Secondary run: identity SWITCH, then a refcounted installed identity. */
   private secondaryLease(
-    primary: PrimaryCredential,
+    primary: PrimaryCredential | null,
     accountRaw: string,
     accountFile: string,
     accountFingerprint: string,
@@ -567,7 +572,7 @@ class SlotAcquire {
           }
         } finally {
           try {
-            installSlotBestEffort(this.io, primary.raw, this.log, 'primary')
+            if (primary) installSlotBestEffort(this.io, primary.raw, this.log, 'primary')
           } finally {
             this.done()
           }

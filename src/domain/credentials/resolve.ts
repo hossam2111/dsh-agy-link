@@ -60,8 +60,8 @@ export async function resolvePrimaryCredentialAt(
   if (stored && force !== true) return stored
 
   const accounts = pool?.getAccounts() ?? []
-  const primary =
-    accounts.find((a) => a.systemHome) ?? accounts.find((a) => a.id === 'acc_primary') ?? accounts[0]
+  const primary = accounts.find((a) => a.systemHome) ?? accounts.find((a) => a.id === 'acc_primary')
+  if (pool && accounts.length > 0 && !primary) return null
   const expectedEmail = primary?.email
 
   const candidates: Array<{ where: string; raw: string | null }> = []

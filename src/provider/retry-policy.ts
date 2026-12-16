@@ -50,7 +50,9 @@ export function providerRetryPolicyFor(pool: AccountPoolManager | undefined) {
   //    2026-10-21 16:43) exhausted the old 2-hop/4s budget instantly.
   // Whichever is larger wins; every extra hop is bounded (pool depth for the
   // account-scoped codes, the fixed schedule for NETWORK).
-  const poolHops = enabledAccounts >= 3 ? 2 : 1
+  // Reserve one hop per spare account plus one extra hop to enter cross-family
+  // fallback once the last account in the current family exhausts.
+  const poolHops = Math.max(1, enabledAccounts)
   return {
     mode: 'normal' as const,
     maxRetries: Math.max(poolHops, NETWORK_RETRY_DELAYS_MS.length),
@@ -113,25 +115,29 @@ export async function* streamWithEffortRetry(
       for (const chunk of telemetry) yield chunk
       return
     }
-    if (attempt === 0 && !emitted && finish.reason.kind === 'error') {
+    if (!emitted && finish.reason.kind === 'error') {
       const failure = (finish.reason as { failure?: { message?: string } }).failure
       const rawMsg = String(failure?.message ?? '')
-      const refused = parseEffortUnsupported(rawMsg)
-      if (refused !== null) {
-        // A refusal that CONTRADICTS the live discovered catalog is transient,
-        // not a capability fact: agy emits the same text when its model-config
-        // fetch fails. Replay without --effort (the #67 invariant) but do NOT
-        // persist — persisting hides the model's effort row forever and makes
-        // DSH reject later turns with UNSUPPORTED_REASONING_EFFORT (issue #115).
-        if (deps.catalogAdvertisesEffort?.(refused) !== true) {
-          deps.learnEffortUnsupported(refused)
+      if (attempt === 0) {
+        const refused = parseEffortUnsupported(rawMsg)
+        if (refused !== null) {
+          // A refusal that CONTRADICTS the live discovered catalog is transient,
+          // not a capability fact: agy emits the same text when its model-config
+          // fetch fails. Replay without --effort (the #67 invariant) but do NOT
+          // persist — persisting hides the model's effort row forever and makes
+          // DSH reject later turns with UNSUPPORTED_REASONING_EFFORT (issue #115).
+          if (deps.catalogAdvertisesEffort?.(refused) !== true) {
+            deps.learnEffortUnsupported(refused)
+          }
+          continue
         }
-        continue
       }
-      const unrecog = parseModelNotRecognized(rawMsg)
-      if (unrecog !== null && deps.onModelUnsupported) {
-        deps.onModelUnsupported(unrecog)
-        continue
+      if (attempt < 5) {
+        const unrecog = parseModelNotRecognized(rawMsg)
+        if (unrecog !== null && deps.onModelUnsupported) {
+          deps.onModelUnsupported(unrecog)
+          continue
+        }
       }
     }
     for (const chunk of telemetry) yield chunk

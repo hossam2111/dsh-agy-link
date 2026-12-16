@@ -69,7 +69,7 @@ export class FailoverBudget {
   claim(sessionKey: string, code: string | undefined, ctx: FailoverContext): boolean {
     if (!isAccountScopedFailure(code)) return false
     if (code === Err.NETWORK && ctx.sharesSingleEgress()) return true
-    const max = Math.max(1, ctx.enabledAccounts() - 1)
+    const max = Math.max(2, ctx.enabledAccounts())
     const now = Date.now()
     this.sweepIfLarge(now)
     // HARD rate limits are tracked separately: every claim cools the failed

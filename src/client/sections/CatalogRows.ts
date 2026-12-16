@@ -35,3 +35,31 @@ export function renderPoolWideCatalogRow(args: {
 		]),
 	});
 }
+
+export function renderAutoFallbackRow(args: {
+	t: Translator;
+	status: StatusPayload;
+	loadingAction: string | null;
+	setCfg: (key: string, value: unknown) => Promise<void>;
+}): unknown {
+	const { t, status, loadingAction, setCfg } = args;
+	const on = status.autoFallbackModel !== false;
+	return h(Row, {
+		left: h('div', { style: { display: 'flex', flexDirection: 'column' } },
+			h('span', { style: { color: 'var(--agy-text-primary)', fontWeight: 600, fontSize: '12.5px' } }, t('config.autoFallbackModel')),
+			h('span', { style: S.muted }, t('config.autoFallbackModelDesc')),
+		),
+		right: segGroup([
+			h(Button, {
+				variant: on ? 'segActive' : 'seg',
+				disabled: loadingAction === 'config:autoFallbackModel',
+				onClick: () => void setCfg('autoFallbackModel', true),
+			}, t('config.on')),
+			h(Button, {
+				variant: !on ? 'segActive' : 'seg',
+				disabled: loadingAction === 'config:autoFallbackModel',
+				onClick: () => void setCfg('autoFallbackModel', false),
+			}, t('config.off')),
+		]),
+	});
+}

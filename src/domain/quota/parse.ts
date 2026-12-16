@@ -362,9 +362,31 @@ export function buildFamilyQuotas(params: {
     })
     for (const [famKey, list] of Object.entries(familyModels)) {
       const fam = famKey as ModelFamily
-      if (familyQuotas[fam]) {
-        familyQuotas[fam]!.models = list
+      const famQuota = familyQuotas[fam]
+      if (!famQuota) continue
+      // Models inside a group share the family's 5h and weekly limits;
+      // fetchAvailableModels often reports an unmetered 1.0 (now+5h) stub even
+      // after the shared bucket (e.g. 3p-5h) hits 0%. Clamp each model row to
+      // the tightest binding family bucket so persisted snapshots stay truthful.
+      let capFrac: number | undefined
+      let capReset: string | undefined
+      if (typeof famQuota.remainingFraction === 'number' && Number.isFinite(famQuota.remainingFraction)) {
+        capFrac = famQuota.remainingFraction
+        capReset = famQuota.resetTime
       }
+      if (typeof famQuota.weeklyFraction === 'number' && Number.isFinite(famQuota.weeklyFraction)) {
+        if (capFrac === undefined || famQuota.weeklyFraction < capFrac) {
+          capFrac = famQuota.weeklyFraction
+          capReset = famQuota.weeklyResetTime ?? capReset
+        }
+      }
+      famQuota.models = capFrac === undefined
+        ? list
+        : list.map((m) => (
+            typeof m.remainingFraction === 'number' && m.remainingFraction > capFrac!
+              ? { ...m, remainingFraction: capFrac!, ...(capReset ? { resetTime: capReset } : {}) }
+              : m
+          ))
     }
   }
 

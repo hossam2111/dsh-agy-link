@@ -419,7 +419,7 @@ test('issue #139: activeCwds degrades to empty when the sessions service is unus
   assert.deepEqual(services.activeCwds(), [])
 })
 
-test('global ModelCatalog discovery skips disabled primaryAccountId and rejects when all accounts are disabled', async (t) => {
+test('global ModelCatalog discovery skips disabled primaryAccountId and rejects when all accounts are disabled', { skip: process.platform === 'win32' && 'fake agy binary is a POSIX shell script' }, async (t) => {
   const root = sandbox(t)
   const fakeBin = join(root, 'agy')
   writeFileSync(fakeBin, [

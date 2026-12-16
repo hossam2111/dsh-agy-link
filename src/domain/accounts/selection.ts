@@ -9,6 +9,7 @@
 // unchanged.
 import {
   accountHasArgon,
+  modelMatches,
   type FamilyQuotaInfo,
   type ManagedAccount,
   type ModelFamily,
@@ -50,7 +51,20 @@ export interface DedicatedGroupSource {
  * `updatedAt` of the snapshot it overrode; the gate stays off only while the
  * cached row is no newer than that stamp, so a fresh poll always re-arms it.
  */
-export function isQuotaBenched(acc: ManagedAccount, family: ModelFamily, now: number): boolean {
+function isWindowDrained(fraction: number | undefined, threshold: number, resetTime: string | undefined, now: number): boolean {
+  if (typeof fraction !== 'number' || fraction > threshold) return false
+  if (!resetTime) return true
+  const resetMs = Date.parse(resetTime)
+  return Number.isNaN(resetMs) || resetMs > now
+}
+
+function isFamilyQuotaLow(quota: FamilyQuotaInfo | undefined, now: number): boolean {
+  if (!quota) return false
+  return isWindowDrained(quota.remainingFraction, LOW_QUOTA_5H, quota.resetTime, now)
+    || isWindowDrained(quota.weeklyFraction, LOW_QUOTA_WEEKLY, quota.weeklyResetTime, now)
+}
+
+export function isQuotaBenched(acc: ManagedAccount, family: ModelFamily, now: number, model?: string): boolean {
   // Argon has no quota pool of its own once the backend folds it into the
   // plain Gemini group (agy >= 1.5.5 stops reporting a dedicated group and
   // parse.ts no longer projects one). Gate it on the Gemini row instead of
@@ -60,23 +74,16 @@ export function isQuotaBenched(acc: ManagedAccount, family: ModelFamily, now: nu
   if (!quota) return false
   const clearedAt = acc.quotaGateClearedAt?.[family]
   if (clearedAt !== undefined && (quota.updatedAt ?? 0) <= clearedAt) return false
-  // If 5h quota remaining is at/below the proactive rotation threshold and
-  // reset time is in future (or missing), treat as in cooldown
-  if (typeof quota.remainingFraction === 'number' && quota.remainingFraction <= LOW_QUOTA_5H) {
-    if (quota.resetTime) {
-      const resetMs = Date.parse(quota.resetTime)
-      if (Number.isNaN(resetMs) || resetMs > now) return true
-    } else {
-      return true
-    }
-  }
-  // If weekly quota remaining is at/below the rotation threshold and weekly
-  // reset time is in future (or missing), treat as in cooldown
-  if (typeof quota.weeklyFraction === 'number' && quota.weeklyFraction <= LOW_QUOTA_WEEKLY) {
-    if (quota.weeklyResetTime) {
-      const resetMs = Date.parse(quota.weeklyResetTime)
-      if (Number.isNaN(resetMs) || resetMs > now) return true
-    } else {
+  if (isFamilyQuotaLow(quota, now)) return true
+  // Per-model quota bench: if the requested model has explicit per-model rows
+  // and ALL matching variants are drained, bench this account for that model
+  // so healthy sibling models or other accounts can still serve.
+  if (model && Array.isArray(quota.models)) {
+    const matches = quota.models.filter((m) => modelMatches(model, m.modelId))
+    if (
+      matches.length > 0 &&
+      matches.every((m) => isWindowDrained(m.remainingFraction, LOW_QUOTA_5H, m.resetTime, now))
+    ) {
       return true
     }
   }
@@ -109,7 +116,7 @@ export function explainIneligibility(
   }
   const cd = acc.cooldowns?.[family]
   if (cd && cd.cooldownUntil > now) return 'cooldown'
-  if (isQuotaBenched(acc, family, now)) return 'quota'
+  if (isQuotaBenched(acc, family, now, model)) return 'quota'
   return null
 }
 
@@ -199,6 +206,7 @@ export function orderByExpiry(
       return {
         acc,
         index,
+        hasHealthyQuota: !isFamilyQuotaLow(q, now),
         weeklyRemaining,
         fiveHourRemaining,
         weeklyKnown: Number.isFinite(weeklyRemaining),
@@ -208,6 +216,12 @@ export function orderByExpiry(
       }
     })
     .sort((a, b) => {
+      // Priority 0: Accounts with real remaining quota always beat drained
+      // accounts that only re-entered via /agy clear-cooldown.
+      if (a.hasHealthyQuota !== b.hasHealthyQuota) {
+        return a.hasHealthyQuota ? -1 : 1
+      }
+
       // Priority 1: Weekly quota reset time (outside cohort jitter tolerance)
       if (a.weeklyKnown && b.weeklyKnown) {
         if (Math.abs(a.weeklyRemaining - b.weeklyRemaining) > RESET_COHORT_TOLERANCE_MS) {

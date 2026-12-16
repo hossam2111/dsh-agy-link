@@ -347,6 +347,14 @@ export class AccountPoolManager {
       ...quotas,
     }
     if (email) acc.email = email
+    const unsupported = this.unsupportedModels.get(id)
+    if (unsupported) {
+      for (const info of Object.values(quotas)) {
+        if (!info?.models) continue
+        for (const m of info.models) unsupported.delete(baseModelSlug(m.modelId))
+      }
+      if (unsupported.size === 0) this.unsupportedModels.delete(id)
+    }
 
     // If an updated family has exhausted its quota, proactively advance to the next account
     const now = Date.now()
@@ -467,6 +475,7 @@ export class AccountPoolManager {
       if (family) delete acc.cooldowns[family]
       else acc.cooldowns = {}
       if (!includeQuotaBench) return
+      if (!family) this.unsupportedModels.delete(acc.id)
       const families = family ? [family] : (Object.keys(acc.quotas ?? {}) as ModelFamily[])
       if (families.length === 0) return
       acc.quotaGateClearedAt ??= {}

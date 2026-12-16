@@ -301,10 +301,10 @@ export function defaultConfig(): PluginConfig {
     mcpConfigPath: '',
     mcpToolAllowlist: '',
     rateLimitPerMinute: 0,
-    autoFallbackModel: false,
+    autoFallbackModel: true,
     logRetentionDays: 7,
     disableTelemetry: true,
-    quotaPollIntervalMs: 60 * 60_000,
+    quotaPollIntervalMs: 5 * 60_000,
     quotaViaCli: true,
     proxyUrl: '',
     // Windows is where agy's `--bg-updater` grandchild flashes a console

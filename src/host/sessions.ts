@@ -3,8 +3,15 @@
 // host processes (web + headless) from clobbering each other — the
 // pi-bridge-proven JSON layout, adapted to the DSH state directory.
 import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { dirname, join } from 'node:path'
 import { writeFileAtomicSync } from '../common/atomic-write.ts'
+
+export interface FallbackOrigin {
+  desiredModel: string
+  desiredEffort?: string
+  fallbackModel: string
+  updatedAt: number
+}
 
 export interface SessionBinding {
   conversationId: string
@@ -34,24 +41,24 @@ export interface SessionBinding {
 /** Keep the binding file small; the oldest ids are dropped first. */
 export const SENT_IMAGE_IDS_MAX = 64
 
-export class SessionStore {
-  private data: Record<string, SessionBinding> = {};
+class MergeMapFile<T extends { updatedAt?: number }> {
+  private data: Record<string, T> = {}
   /** Keys written by THIS process since the last persist. */
-  private readonly dirty = new Set<string>();
+  private readonly dirty = new Set<string>()
   /** Keys deleted by THIS process since the last persist. */
-  private readonly removed = new Set<string>();
-  private lastMtimeMs = 0;
+  private readonly removed = new Set<string>()
+  private lastMtimeMs = 0
 
   constructor(private readonly file: string) {
-    this.load();
+    this.load()
   }
 
-  private readParsed(target: string): Record<string, SessionBinding> | null {
+  private readParsed(target: string): Record<string, T> | null {
     try {
       if (!existsSync(target)) return null
       const v = JSON.parse(readFileSync(target, 'utf8'))
       if (v && typeof v === 'object' && !Array.isArray(v)) {
-        return v as Record<string, SessionBinding>
+        return v as Record<string, T>
       }
     } catch {
       // ignore corrupt/unreadable JSON
@@ -102,53 +109,46 @@ export class SessionStore {
     }
   }
 
-  get(key: string): SessionBinding | undefined {
+  get(key: string): T | undefined {
     this.reloadIfChanged()
     return this.data[key]
   }
 
-  set(key: string, b: SessionBinding): void {
-    this.data[key] = b;
-    this.dirty.add(key);
-    this.removed.delete(key);
-    this.persist();
+  set(key: string, b: T): void {
+    this.data[key] = b
+    this.dirty.add(key)
+    this.removed.delete(key)
+    this.persist()
   }
 
   delete(key: string): void {
-    delete this.data[key];
-    this.dirty.delete(key);
-    this.removed.add(key);
-    this.persist();
+    delete this.data[key]
+    this.dirty.delete(key)
+    this.removed.add(key)
+    this.persist()
   }
 
-  clear(): void {
+  clear(skipIfAbsent = false): void {
     this.reloadIfChanged()
-    for (const key of Object.keys(this.data)) this.removed.add(key);
-    this.data = {};
-    this.dirty.clear();
-    this.persist();
+    const keys = Object.keys(this.data)
+    if (skipIfAbsent && keys.length === 0 && !existsSync(this.file)) return
+    for (const key of keys) this.removed.add(key)
+    this.data = {}
+    this.dirty.clear()
+    this.persist()
   }
 
-  all(): Readonly<Record<string, SessionBinding>> {
+  all(): Readonly<Record<string, T>> {
     this.reloadIfChanged()
-    return this.data;
+    return this.data
   }
 
-  /**
-   * Prune bindings older than `cutoffMs` and cap total entries at `maxEntries`
-   * (keeping newest `updatedAt` first) so `sessions.json` never grows unboundedly.
-   */
-  pruneStaleBindings(
-    cutoffMs = Date.now() - 30 * 86_400_000,
-    maxEntries = 2_000,
-  ): number {
+  pruneStale(cutoffMs: number, maxEntries: number): number {
     this.reloadIfChanged()
     let pruned = 0
     for (const [key, b] of Object.entries(this.data)) {
       if ((b?.updatedAt ?? 0) < cutoffMs) {
-        delete this.data[key]
-        this.dirty.delete(key)
-        this.removed.add(key)
+        this.markPruned(key)
         pruned++
       }
     }
@@ -156,10 +156,7 @@ export class SessionStore {
     if (entries.length > maxEntries) {
       entries.sort((a, b) => (b[1]?.updatedAt ?? 0) - (a[1]?.updatedAt ?? 0))
       for (let i = maxEntries; i < entries.length; i++) {
-        const key = entries[i]![0]
-        delete this.data[key]
-        this.dirty.delete(key)
-        this.removed.add(key)
+        this.markPruned(entries[i]![0])
         pruned++
       }
     }
@@ -167,32 +164,21 @@ export class SessionStore {
     return pruned
   }
 
-  /**
-   * Purge bindings associated with accounts that no longer exist in the pool.
-   * Prevents deleted account ids from lingering in sessions.json.
-   */
-  cleanupStaleAccounts(validAccountIds: Set<string>): void {
-    let changed = false;
+  purgeMatchingKeys(shouldDelete: (key: string) => boolean): void {
+    let changed = false
     for (const key of Object.keys(this.data)) {
-      // Session ids may themselves contain ':' (composite keys produced by
-      // other plugins). The account id is the LAST segment and always has the
-      // pool shape `acc_<...>`; split on the last ':' and require that shape so
-      // a colon-containing session key is never mistaken for an account id and
-      // a LIVE binding is never wrongly purged.
-      const colon = key.lastIndexOf(':');
-      if (colon >= 0) {
-        const accId = key.slice(colon + 1);
-        if (/^acc_[A-Za-z0-9_]+$/.test(accId) && !validAccountIds.has(accId)) {
-          delete this.data[key];
-          this.dirty.delete(key);
-          this.removed.add(key);
-          changed = true;
-        }
+      if (shouldDelete(key)) {
+        this.markPruned(key)
+        changed = true
       }
     }
-    if (changed) {
-      this.persist();
-    }
+    if (changed) this.persist()
+  }
+
+  private markPruned(key: string): void {
+    delete this.data[key]
+    this.dirty.delete(key)
+    this.removed.add(key)
   }
 
   /**
@@ -205,19 +191,19 @@ export class SessionStore {
    */
   private persist(): void {
     try {
-      mkdirSync(dirname(this.file), { recursive: true });
-      let merged: Record<string, SessionBinding> = {};
+      mkdirSync(dirname(this.file), { recursive: true })
+      let merged: Record<string, T> = {}
       if (this.dirty.size > 0 || this.removed.size > 0) {
         try {
           if (existsSync(this.file)) {
             const onDisk = JSON.parse(readFileSync(this.file, 'utf8'))
-            if (onDisk && typeof onDisk === 'object') merged = onDisk as Record<string, SessionBinding>
+            if (onDisk && typeof onDisk === 'object') merged = onDisk as Record<string, T>
           }
         } catch {
           // unreadable/partial file: fall back to this process's view
         }
       }
-      for (const key of this.removed) delete merged[key];
+      for (const key of this.removed) delete merged[key]
       for (const key of this.dirty) {
         const b = this.data[key]
         if (b !== undefined) {
@@ -230,19 +216,98 @@ export class SessionStore {
       // Unique temp name + rename: concurrent host processes never share a
       // temp file (see common/atomic-write.ts).
       const body = JSON.stringify(merged, null, 2)
-      writeFileAtomicSync(this.file, body);
+      writeFileAtomicSync(this.file, body)
       try {
-        writeFileAtomicSync(this.file + '.last-good', body);
+        writeFileAtomicSync(this.file + '.last-good', body)
       } catch {
         // best-effort recovery copy
       }
       this.updateStatMtime()
       // Adopt the merge so this process sees keys other hosts contributed.
-      this.data = merged;
-      this.dirty.clear();
-      this.removed.clear();
+      this.data = merged
+      this.dirty.clear()
+      this.removed.clear()
     } catch {
       // best-effort persistence; memory copy still serves this process
     }
+  }
+}
+
+export class SessionStore {
+  private readonly bindings: MergeMapFile<SessionBinding>
+  private readonly origins: MergeMapFile<FallbackOrigin>
+
+  constructor(private readonly file: string) {
+    this.bindings = new MergeMapFile<SessionBinding>(file)
+    this.origins = new MergeMapFile<FallbackOrigin>(join(dirname(file), 'fallback-origins.json'))
+  }
+
+  get(key: string): SessionBinding | undefined {
+    return this.bindings.get(key)
+  }
+
+  set(key: string, b: SessionBinding): void {
+    this.bindings.set(key, b)
+  }
+
+  delete(key: string): void {
+    this.bindings.delete(key)
+  }
+
+  clear(): void {
+    this.bindings.clear()
+    this.origins.clear(true)
+  }
+
+  all(): Readonly<Record<string, SessionBinding>> {
+    return this.bindings.all()
+  }
+
+  getFallbackOrigin(sessionKey: string): FallbackOrigin | undefined {
+    return this.origins.get(sessionKey)
+  }
+
+  setFallbackOrigin(sessionKey: string, origin: FallbackOrigin): void {
+    this.origins.set(sessionKey, origin)
+  }
+
+  clearFallbackOrigin(sessionKey: string): void {
+    if (this.origins.get(sessionKey) === undefined) return
+    this.origins.delete(sessionKey)
+  }
+
+  allFallbackOrigins(): Readonly<Record<string, FallbackOrigin>> {
+    return this.origins.all()
+  }
+
+  /**
+   * Prune bindings older than `cutoffMs` and cap total entries at `maxEntries`
+   * (keeping newest `updatedAt` first) so `sessions.json` never grows unboundedly.
+   */
+  pruneStaleBindings(
+    cutoffMs = Date.now() - 30 * 86_400_000,
+    maxEntries = 2_000,
+  ): number {
+    const pruned = this.bindings.pruneStale(cutoffMs, maxEntries)
+    this.origins.pruneStale(cutoffMs, maxEntries)
+    return pruned
+  }
+
+  /**
+   * Purge bindings associated with accounts that no longer exist in the pool.
+   * Prevents deleted account ids from lingering in sessions.json.
+   */
+  cleanupStaleAccounts(validAccountIds: Set<string>): void {
+    this.bindings.purgeMatchingKeys((key) => {
+      // Session ids may themselves contain ':' (composite keys produced by
+      // other plugins). The account id is the LAST segment and always has the
+      // pool shape `acc_<...>`; split on the last ':' and require that shape so
+      // a colon-containing session key is never mistaken for an account id and
+      // a LIVE binding is never wrongly purged.
+      const colon = key.lastIndexOf(':')
+      if (colon < 0) return false
+      const accId = key.slice(colon + 1)
+      return /^acc_[A-Za-z0-9_]+$/.test(accId) && !validAccountIds.has(accId)
+    })
   }
 }

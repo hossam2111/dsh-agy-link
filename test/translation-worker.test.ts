@@ -80,7 +80,7 @@ function makeHarness(onChildLine: (turnInChild: number, line: string, child: Fak
 
 test('TranslationWorkerPool reuses a warm worker across turns without exit and avoids broken flags', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'agy-worker-reuse-'))
-  const pool = new AccountPoolManager(dir)
+  const pool = new AccountPoolManager(dir, () => true)
   const acc = pool.createAccountSlot('w1')
   pool.setActiveAccount(acc.id)
 
@@ -197,7 +197,7 @@ test('TranslationWorkerPool learns --effort refusal and transparently retries wi
 
 test('TranslationWorkerPool classifies 429 rotation, TOS_VIOLATION quarantine, and keyring network jitter', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'agy-worker-err-'))
-  const pool = new AccountPoolManager(dir)
+  const pool = new AccountPoolManager(dir, () => true)
   const primary = pool.getAccounts().find((a) => a.systemHome)!
   pool.setAccountEnabled(primary.id, false)
   const a1 = pool.createAccountSlot('a1')
@@ -280,7 +280,7 @@ test('TranslationWorkerPool honors queue abort and dispose() kills active worker
 
 test('TranslationWorkerPool covers empty response, validation/overloaded/eligibility/auth errors, abort, timeout, exit, and idle TTL', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'agy-worker-cov-'))
-  const pool = new AccountPoolManager(dir)
+  const pool = new AccountPoolManager(dir, () => true)
   const primary = pool.getAccounts().find((a) => a.systemHome)!
   pool.setAccountEnabled(primary.id, false)
   const a1 = pool.createAccountSlot('a1')

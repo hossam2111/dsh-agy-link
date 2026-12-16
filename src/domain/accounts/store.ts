@@ -254,7 +254,7 @@ export class PoolStore {
     // forever — the UI fell back to an isolated account and looked "stale"
     // after every external re-login. Users who don't want it can disable it.
     const hasSystemHome = data.accounts.some((a) => a.systemHome)
-    if (hasSystemHome) return data
+    if (hasSystemHome || (data.primaryDismissed && data.accounts.length > 0)) return data
 
     const sysProxy = getSysProxy?.()
     const primary: ManagedAccount = {

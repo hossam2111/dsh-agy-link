@@ -172,6 +172,31 @@ export function syncSessionModelSelection(
   }
 }
 
+export async function readSessionSelectedModel(ctx: Context, sessionId: string): Promise<string | undefined> {
+  if (!sessionId) return undefined
+  try {
+    type AgentHandle = { model?: { current?: () => { provider?: string; model?: string } | undefined } }
+    type AgentsSvc = {
+      get?: (id: unknown) => AgentHandle | undefined
+      resolve?: (id: unknown) => Promise<AgentHandle | undefined> | AgentHandle | undefined
+    }
+    const agents = (ctx.get('agents') as AgentsSvc | undefined)
+      ?? (ctx as unknown as { agents?: AgentsSvc }).agents
+    if (!agents) return undefined
+    const agent = typeof agents.resolve === 'function'
+      ? await Promise.resolve(agents.resolve(sessionId))
+      : typeof agents.get === 'function'
+        ? agents.get(sessionId)
+        : undefined
+    const cur = agent?.model?.current?.()
+    if (!cur || typeof cur.model !== 'string' || cur.model === '') return undefined
+    if (cur.provider && cur.provider !== PROVIDER_ID) return ''
+    return cur.model
+  } catch {
+    return undefined
+  }
+}
+
 export async function readSessionImage(ctx: Context, dshHomeDir: string, ref: ImageRefLike): Promise<Uint8Array | null> {
   const svc = (ctx.get('attachments') as { readImage?: (r: ImageRefLike) => Promise<{ data?: Uint8Array } | null> } | undefined)
     ?? (ctx as unknown as { attachments?: { readImage?: (r: ImageRefLike) => Promise<{ data?: Uint8Array } | null> } }).attachments

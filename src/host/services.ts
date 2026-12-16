@@ -33,10 +33,12 @@ import {
   Semaphore,
   findSessionLogFile,
   readSessionImage,
+  readSessionSelectedModel,
   resolveSessionGoal,
   runTranslationStream,
   syncSessionModelSelection,
 } from './service-helpers.ts'
+import { recoverIdleFallbackSessions } from '../provider/account-selection.ts'
 
 export function createHostServices(ctx: Context, entryConfig: Record<string, unknown> = {}) {
   const tag = '[dsh-agy-link] '
@@ -268,6 +270,17 @@ export function createHostServices(ctx: Context, entryConfig: Record<string, unk
   })
   const runs = new RunRegistry()
   const webServerPort: { current?: number } = {}
+  const lastPostTurnQuotaSync = new Map<string, number>()
+
+  const recoverFallbackSessions = (): Promise<number> => recoverIdleFallbackSessions({
+    deps: {
+      pool,
+      store,
+      syncSessionModel: (sessionId, model, effort) => syncSessionModelSelection(ctx, sessionId, model, effort),
+      readSessionModel: (sessionId) => readSessionSelectedModel(ctx, sessionId),
+    },
+    cfg: getConfig(),
+  })
 
   const adapter = new AgyAdapter({
     getConfig,
@@ -285,13 +298,30 @@ export function createHostServices(ctx: Context, entryConfig: Record<string, unk
       await quota.refreshAllQuotas(false).catch(() => undefined)
       await catalog.forceRefreshAndNotify().catch(() => undefined)
       await catalog.warmAccounts(pool.getAccounts()).catch(() => undefined)
+      await recoverFallbackSessions().catch(() => undefined)
     },
     effortUnsupported: () => effortStore.read(),
     onEffortUnsupported: (model) => effortStore.remember(model),
     sessionCwd: (sessionId) => sessionWorkspace(sessionId),
     sessionGoal: (sessionId) => resolveSessionGoal(ctx, sessionId),
     syncSessionModel: (sessionId, model, effort) => syncSessionModelSelection(ctx, sessionId, model, effort),
-    onRun: (info) => { lastRun = info },
+    onRun: (info) => {
+      lastRun = info
+      if (info.processOk) {
+        const activeId = pool.getPoolData().lastActiveAccountId
+        const activeAcc = activeId ? pool.getAccount(activeId) : undefined
+        const now = Date.now()
+        if (
+          activeAcc &&
+          activeAcc.enabled &&
+          !activeAcc.authRequired &&
+          now - (lastPostTurnQuotaSync.get(activeAcc.id) ?? 0) >= 60_000
+        ) {
+          lastPostTurnQuotaSync.set(activeAcc.id, now)
+          void quota.refreshAccountQuota(activeAcc, false).catch(() => undefined)
+        }
+      }
+    },
     onParser: (p) => { lastParser = p },
     readImage: (ref) => readSessionImage(ctx, dshHome(), ref),
   })
@@ -390,6 +420,7 @@ export function createHostServices(ctx: Context, entryConfig: Record<string, unk
     catalog, auth, poolAuth, runs, adapter, translation, translationWorkers, setOverride,
     readEffortUnsupported: effortStore.read,
     rememberEffortUnsupported: effortStore.remember,
+    recoverFallbackSessions,
     sessionsSvc, sessionAuto,
     get lastRun() { return lastRun },
     get lastParser() { return lastParser },
