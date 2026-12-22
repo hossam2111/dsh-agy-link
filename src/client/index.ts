@@ -21,7 +21,6 @@ import { injectGlobalStyles } from './styles.ts';
 import { agyModalStore } from './ui/Modal.ts';
 import { createSettingsSection } from './sections/SettingsSection.ts';
 import { createTabbedConsole } from './sections/ConsoleTabs.ts';
-import { CodexSection } from './sections/CodexSection.ts';
 import { createSessionStatus } from './sections/SessionStatus.ts';
 import type { LocaleLike } from './hooks/useTranslation.ts';
 
@@ -117,9 +116,9 @@ export function apply(ctx: ClientContext): void {
 		return dispose;
 	});
 
-	// Register in settings section (under Gear icon -> Antigravity)
+	// Register ONE unified settings section (Antigravity + OpenAI Codex tabs)
 	ctx.slots.inject('settings.section', () => {
-		const disposeAgy = ctx.slots.register(
+		return ctx.slots.register(
 			{
 				name: 'settings.section',
 				id: 'agy-link',
@@ -129,17 +128,6 @@ export function apply(ctx: ClientContext): void {
 			},
 			TabbedConsole as (props?: unknown) => unknown,
 		);
-		const disposeCodex = ctx.slots.register(
-			{
-				name: 'settings.section',
-				id: 'codex-pool',
-				order: 21,
-				label: 'OpenAI Codex',
-				locale: NS,
-			},
-			CodexSection as (props?: unknown) => unknown,
-		);
-		return () => { disposeCodex(); disposeAgy(); };
 	});
 
 	// Plugins page (sidebar → 插件 → dsh-agy-link): the bundle's detail panel.

@@ -115,7 +115,7 @@ function renderCardHeader(
         },
       }, 'Proxy'),
       h(Button, { variant: 'default', disabled: busy !== null, onClick: () => actions.toggleEnabled(acc) }, acc.enabled ? 'Disable' : 'Enable'),
-      !acc.systemHome ? h(Button, { variant: 'danger', disabled: busy !== null, onClick: () => actions.remove(acc.id) }, 'Remove') : null,
+      h(Button, { variant: 'danger', disabled: busy !== null, onClick: () => actions.remove(acc.id) }, 'Remove'),
     ),
   )
 }

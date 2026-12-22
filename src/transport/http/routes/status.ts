@@ -56,6 +56,7 @@ function handleStatus(services: HostServices, req: unknown, res: unknown): void 
           auth: auth.status(),
           poolAuth: poolAuth.status(),
           pool: poolData,
+          ...(typeof services.codexPool?.getPoolData === 'function' ? { codexPool: services.codexPool.getPoolData() } : {}),
           // Real in-flight refreshes. The client used to derive "syncing" from
           // its own click, which cleared the moment the route answered — so a
           // ~55s serial cascade showed no progress at all.

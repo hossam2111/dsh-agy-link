@@ -28,12 +28,47 @@ export class CodexPoolManager {
     this.baseDir = baseDir
     this.sysDir = sysDir
     this.data = this.load()
+    this.dedupeAccounts()
     this.syncPrimaryFromSystem()
     this.persist()
   }
 
   private poolPath(): string {
     return join(this.baseDir, 'pool.json')
+  }
+
+  private isSameIdentity(
+    a: { email?: string; chatgptAccountId?: string },
+    b: { email?: string; chatgptAccountId?: string },
+  ): boolean {
+    if (!a.email || !b.email) return false
+    if (a.email.toLowerCase() !== b.email.toLowerCase()) return false
+    if (a.chatgptAccountId && b.chatgptAccountId && a.chatgptAccountId !== b.chatgptAccountId) return false
+    return true
+  }
+
+  private dedupeAccounts(): void {
+    const kept: CodexAccount[] = []
+    for (const acc of this.data.accounts) {
+      const dupIdx = kept.findIndex((k) => this.isSameIdentity(k, acc))
+      if (dupIdx === -1) {
+        kept.push(acc)
+        continue
+      }
+      const existing = kept[dupIdx]!
+      if (existing.systemHome && !acc.systemHome) {
+        if (this.data.activeAccountId === existing.id) this.data.activeAccountId = acc.id
+        if (this.data.lastActiveAccountId === existing.id) this.data.lastActiveAccountId = acc.id
+        kept[dupIdx] = acc
+      } else {
+        if (this.data.activeAccountId === acc.id) this.data.activeAccountId = existing.id
+        if (this.data.lastActiveAccountId === acc.id) this.data.lastActiveAccountId = existing.id
+      }
+    }
+    if (kept.length !== this.data.accounts.length) {
+      this.data.accounts = kept
+      this.normalizePriorities()
+    }
   }
 
   private load(): CodexPoolData {
@@ -53,6 +88,7 @@ export class CodexPoolManager {
             version: 1,
             mode: parsed.mode === 'round-robin' ? 'round-robin' : 'sticky',
             primaryAccountId: parsed.primaryAccountId || CODEX_PRIMARY_ACCOUNT_ID,
+            ...(parsed.primaryDismissed === true ? { primaryDismissed: true } : {}),
             activeAccountId: parsed.activeAccountId,
             lastActiveAccountId: parsed.lastActiveAccountId,
             accounts: parsed.accounts,
@@ -87,6 +123,10 @@ export class CodexPoolManager {
     const claims = decodeJwtClaims(auth.tokens?.id_token)
     const chatgptAccountId = auth.tokens?.account_id ?? claims.chatgptAccountId
     if (!existing) {
+      if (this.data.primaryDismissed) return false
+      if (this.data.accounts.some((a) => this.isSameIdentity(a, { email: claims.email, chatgptAccountId }))) {
+        return true
+      }
       const primary: CodexAccount = {
         id: CODEX_PRIMARY_ACCOUNT_ID,
         alias: 'Primary account (Codex CLI)',
@@ -213,7 +253,7 @@ export class CodexPoolManager {
     const existing = input.id
       ? this.data.accounts.find((a) => a.id === input.id)
       : input.email
-        ? this.data.accounts.find((a) => a.email && a.email.toLowerCase() === input.email!.toLowerCase() && !a.systemHome)
+        ? this.data.accounts.find((a) => this.isSameIdentity(a, input))
         : undefined
 
     if (existing) {
@@ -227,6 +267,9 @@ export class CodexPoolManager {
       if (input.proxyUrl !== undefined) existing.proxyUrl = input.proxyUrl.trim() || undefined
       existing.authMode = input.authMode
       existing.dir = input.dir
+      if (existing.systemHome && input.dir && input.dir !== this.sysDir) {
+        existing.systemHome = false
+      }
       existing.authRequired = false
       existing.authError = undefined
       existing.cooldownUntil = undefined
@@ -263,7 +306,9 @@ export class CodexPoolManager {
     const idx = this.data.accounts.findIndex((a) => a.id === id)
     if (idx === -1) return false
     const acc = this.data.accounts[idx]!
-    if (acc.systemHome) return false
+    if (acc.systemHome || acc.id === CODEX_PRIMARY_ACCOUNT_ID) {
+      this.data.primaryDismissed = true
+    }
     this.data.accounts.splice(idx, 1)
     this.normalizePriorities()
     if (this.data.activeAccountId === id) {

@@ -131,4 +131,142 @@ describe('OpenAI Codex Multi-Account Pool', () => {
     const fin = chunks.find((c) => c.type === 'finish')
     assert.ok(fin && fin.type === 'finish' && fin.reason.kind === 'stop')
   })
+
+  it('maps DSH 0.1.7+ role:tool results, filters agy_tool mirror history, and reconciles unpaired calls', () => {
+    const payload = buildResponsesPayload({
+      provider: 'openai-codex-pool',
+      model: 'gpt-6.3-astra',
+      tools: [
+        { name: 'agy_tool', description: 'Internal mirror', parameters: { type: 'object' } },
+        { name: 'read_file', description: 'Read a file', parameters: { type: 'object' } },
+      ],
+      messages: [
+        { role: 'user', content: [{ type: 'text', text: 'Check files' }] },
+        {
+          role: 'assistant',
+          content: [
+            { type: 'tool-call', id: 'agytc-5464c629-10bc-448e-ae57-4680a78b1912-4', name: 'agy_tool', arguments: '{"tool":"read_file"}' },
+          ],
+        },
+        // DSH 0.1.7+ format for agy_tool mirror output -> becomes readable note, NOT function_call_output
+        {
+          role: 'tool',
+          toolCallId: 'agytc-5464c629-10bc-448e-ae57-4680a78b1912-4',
+          source: { kind: 'tool', callId: 'agytc-5464c629-10bc-448e-ae57-4680a78b1912-4' },
+          content: [{ type: 'text', text: '418 lines, 139193 bytes' }],
+        },
+        // Real DSH 0.1.7+ tool call + role:tool output
+        {
+          role: 'assistant',
+          content: [
+            { type: 'tool-call', id: 'real-call-0', name: 'read_file', arguments: '{"path":"a.ts"}' },
+          ],
+        },
+        {
+          role: 'tool',
+          toolCallId: 'real-call-0',
+          source: { kind: 'tool', callId: 'real-call-0' },
+          content: [{ type: 'text', text: 'export const ok = true' }],
+        },
+        {
+          role: 'assistant',
+          content: [
+            { type: 'tool-call', id: 'legacy-call-1', name: 'read_file', arguments: '{}' },
+            { type: 'tool-call', id: 'aborted-call-2', name: 'run_command', arguments: '{}' },
+          ],
+        },
+        // Legacy 0.1.x format: role: 'user' with tool-result block
+        {
+          role: 'user',
+          source: { kind: 'tool', callId: 'legacy-call-1' },
+          content: [{ type: 'tool-result', toolCallId: 'legacy-call-1', content: [{ type: 'text', text: 'ok' }] }],
+        },
+        // Orphaned output without a matching call should be dropped
+        {
+          role: 'tool',
+          toolCallId: 'orphan-call-99',
+          content: [{ type: 'text', text: 'stale' }],
+        },
+      ] as never,
+    }, 'chatgpt')
+
+    // agy_tool must be stripped from payload.tools
+    const tools = payload.tools as Array<Record<string, unknown>>
+    assert.deepEqual(tools.map((t) => t.name), ['read_file'])
+
+    const input = payload.input as Array<Record<string, unknown>>
+    const calls = input.filter((x) => x.type === 'function_call')
+    const outputs = input.filter((x) => x.type === 'function_call_output')
+
+    // agy_tool history call was converted to plain text note, never emitted as function_call
+    assert.ok(JSON.stringify(input).includes('[Antigravity tool: read_file]'))
+    assert.ok(JSON.stringify(input).includes('418 lines, 139193 bytes'))
+    assert.deepEqual(
+      calls.map((c) => c.call_id),
+      ['real-call-0', 'legacy-call-1', 'aborted-call-2'],
+    )
+    assert.deepEqual(outputs, [
+      {
+        type: 'function_call_output',
+        call_id: 'real-call-0',
+        output: 'export const ok = true',
+      },
+      {
+        type: 'function_call_output',
+        call_id: 'aborted-call-2',
+        output: 'Tool call interrupted before output was recorded.',
+      },
+      {
+        type: 'function_call_output',
+        call_id: 'legacy-call-1',
+        output: 'ok',
+      },
+    ])
+  })
+
+  it('deduplicates accounts with the same email and supports dismissing primary without deleting ~/.codex', () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'codex-pool-dedupe-'))
+    try {
+      const poolDir = join(tmp, 'pool')
+      const sysDir = join(tmp, 'sys')
+      writeCodexAuth(sysDir, {
+        auth_mode: 'chatgpt',
+        tokens: {
+          access_token: 'tok_1',
+          refresh_token: 'ref_1',
+          id_token: makeFakeJwt({ email: 'user@example.com', 'https://api.openai.com/auth': { chatgpt_plan_type: 'team' } }),
+          account_id: 'org_same',
+        },
+      })
+
+      const pool = new CodexPoolManager(poolDir, sysDir)
+      assert.equal(pool.getAccounts().length, 1)
+
+      // Adding the same email via isolated OAuth updates the existing entry instead of creating a duplicate
+      const isoDir = pool.createAccountDir('codex_iso')
+      writeCodexAuth(isoDir, { auth_mode: 'chatgpt', tokens: { access_token: 'tok_2', refresh_token: 'ref_2' } })
+      pool.upsertAccount({
+        email: 'USER@example.com',
+        chatgptAccountId: 'org_same',
+        authMode: 'chatgpt',
+        dir: isoDir,
+      })
+      assert.equal(pool.getAccounts().length, 1)
+      assert.equal(pool.getAccounts()[0]!.systemHome, false)
+
+      // Re-syncing from ~/.codex must not recreate a duplicate primary
+      pool.syncPrimaryFromSystem()
+      assert.equal(pool.getAccounts().length, 1)
+
+      // Removing primary dismisses it permanently across reloads without touching sysDir
+      const pool2 = new CodexPoolManager(join(tmp, 'pool2'), sysDir)
+      assert.equal(pool2.getAccounts().length, 1)
+      assert.equal(pool2.removeAccount('codex_primary'), true)
+      assert.equal(pool2.getAccounts().length, 0)
+      const reloaded = new CodexPoolManager(join(tmp, 'pool2'), sysDir)
+      assert.equal(reloaded.getAccounts().length, 0)
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+    }
+  })
 })

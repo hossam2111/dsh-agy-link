@@ -58,6 +58,8 @@ export interface CodexPoolData {
   version: 1
   mode: CodexPoolMode
   primaryAccountId: string
+  /** Set when the user explicitly removed the auto-detected ~/.codex primary account. */
+  primaryDismissed?: boolean
   activeAccountId?: string
   lastActiveAccountId?: string
   accounts: CodexAccount[]

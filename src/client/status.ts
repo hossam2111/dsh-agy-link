@@ -3,6 +3,7 @@
 // to stack (three full payload fetches per interval with the modal open), had
 // no overlap guard, and let a slow stale response overwrite a newer one.
 
+import type { CodexPoolData } from '../common/codex-types.ts';
 import type { AccountPoolData } from '../common/pool-types.ts';
 import { base, win, timedSignal, STATUS_TIMEOUT_MS } from './api.ts';
 import { useEffect, useState } from './react.ts';
@@ -34,6 +35,7 @@ export interface StatusPayload {
 		message?: string;
 	};
 	pool?: AccountPoolData;
+	codexPool?: CodexPoolData;
 	/** Account ids with a quota refresh in flight on the host (real progress). */
 	quotaRefreshing?: readonly string[];
 	poolAuth?: {

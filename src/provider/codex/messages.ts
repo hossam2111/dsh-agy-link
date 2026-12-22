@@ -1,6 +1,11 @@
 // Converts DSH GenerateOptions into an OpenAI Responses API request payload.
 import type { ContentBlock, GenerateOptions, Message, ToolSchema } from '@deepseek-ai/dsh-llm'
 import type { CodexAuthMode } from '../../common/codex-types.ts'
+import { toolCallIdOf } from '../continuation.ts'
+import { isToolResultMessage } from '../prompt-text.ts'
+
+const AGY_MIRROR_TOOL_NAME = 'agy_tool'
+const MAX_AGY_HISTORY_OUTPUT_CHARS = 4_000
 
 function blocksToText(blocks: readonly ContentBlock[]): string {
   const parts: string[] = []
@@ -9,6 +14,32 @@ function blocksToText(blocks: readonly ContentBlock[]): string {
     else if (b.type === 'tool-result') parts.push(blocksToText(b.content))
   }
   return parts.join('\n')
+}
+
+function summarizeAgyMirrorCall(rawArgs?: string): string {
+  if (!rawArgs) return '[Antigravity tool call]'
+  try {
+    const parsed = JSON.parse(rawArgs) as { tool?: unknown }
+    if (typeof parsed?.tool === 'string' && parsed.tool.trim()) {
+      return `[Antigravity tool: ${parsed.tool.trim()}]`
+    }
+  } catch {
+    // ignore malformed args
+  }
+  return '[Antigravity tool call]'
+}
+
+function collectAgyMirrorCallIds(messages: readonly Message[]): Set<string> {
+  const ids = new Set<string>()
+  for (const msg of messages) {
+    if (msg.role !== 'assistant') continue
+    for (const b of msg.content) {
+      if (b.type === 'tool-call' && b.name === AGY_MIRROR_TOOL_NAME && b.id) {
+        ids.add(String(b.id))
+      }
+    }
+  }
+  return ids
 }
 
 function mapUserMessage(msg: Message): unknown[] {
@@ -36,6 +67,12 @@ function mapAssistantMessage(msg: Message): unknown[] {
     if (b.type === 'text' && b.text) {
       textParts.push({ type: 'output_text', text: b.text })
     } else if (b.type === 'tool-call') {
+      // Antigravity's synthetic agy_tool mirror must not be forwarded as a real
+      // Responses API function_call (Codex does not have agy_tool declared).
+      if (b.name === AGY_MIRROR_TOOL_NAME) {
+        textParts.push({ type: 'output_text', text: summarizeAgyMirrorCall(b.arguments) })
+        continue
+      }
       if (textParts.length > 0) {
         items.push({ type: 'message', role: 'assistant', content: [...textParts] })
         textParts.length = 0
@@ -54,23 +91,102 @@ function mapAssistantMessage(msg: Message): unknown[] {
   return items
 }
 
-function mapToolMessage(msg: Message): unknown[] {
+function toAgyOutputNote(output: string): unknown[] {
+  const trimmed = output.trim()
+  if (!trimmed) return []
+  const clipped = trimmed.length > MAX_AGY_HISTORY_OUTPUT_CHARS
+    ? `${trimmed.slice(0, MAX_AGY_HISTORY_OUTPUT_CHARS)}\n…[truncated]`
+    : trimmed
+  return [{
+    type: 'message',
+    role: 'user',
+    content: [{ type: 'input_text', text: `[Antigravity tool output]\n${clipped}` }],
+  }]
+}
+
+function mapToolMessage(msg: Message, agyMirrorIds: ReadonlySet<string>): unknown[] {
   const items: unknown[] = []
   for (const b of msg.content) {
     if (b.type === 'tool-result') {
-      items.push({
+      const id = b.toolCallId || toolCallIdOf(msg)
+      if (!id) continue
+      const callId = String(id)
+      const output = blocksToText(b.content) || (b.isError ? 'Tool error' : '')
+      if (agyMirrorIds.has(callId)) {
+        items.push(...toAgyOutputNote(output))
+      } else {
+        items.push({ type: 'function_call_output', call_id: callId, output })
+      }
+    }
+  }
+  if (items.length > 0) return items
+
+  // DSH 0.1.7+ promotes tool results to `role: 'tool'` with `toolCallId` on
+  // the message itself and plain text/image blocks in `content`.
+  const callId = toolCallIdOf(msg)
+  if (!callId) return items
+  const isError = Boolean((msg as { isError?: unknown }).isError)
+  const output = blocksToText(msg.content) || (isError ? 'Tool error' : '')
+  if (agyMirrorIds.has(callId)) {
+    return toAgyOutputNote(output)
+  }
+  items.push({ type: 'function_call_output', call_id: callId, output })
+  return items
+}
+
+interface ResponsesInputItem {
+  type?: string
+  call_id?: string
+}
+
+/**
+ * Enforce Responses API's strict 1:1 `function_call` <-> `function_call_output`
+ * pairing: drop orphaned outputs and synthesize an interrupted output for any
+ * `function_call` whose result was aborted or truncated from history.
+ */
+function reconcileToolPairs(rawItems: unknown[]): unknown[] {
+  const items = rawItems as ResponsesInputItem[]
+  const calledIds = new Set<string>()
+  const outputIds = new Set<string>()
+  for (const item of items) {
+    if (typeof item?.call_id !== 'string' || !item.call_id) continue
+    if (item.type === 'function_call') calledIds.add(item.call_id)
+    else if (item.type === 'function_call_output') outputIds.add(item.call_id)
+  }
+
+  const out: unknown[] = []
+  const pendingMissing: string[] = []
+  const flushPending = (): void => {
+    while (pendingMissing.length > 0) {
+      const callId = pendingMissing.shift()!
+      out.push({
         type: 'function_call_output',
-        call_id: String(b.toolCallId),
-        output: blocksToText(b.content) || (b.isError ? 'Tool error' : ''),
+        call_id: callId,
+        output: 'Tool call interrupted before output was recorded.',
       })
     }
   }
-  return items
+
+  for (const item of items) {
+    if (item?.type === 'function_call_output' && (!item.call_id || !calledIds.has(item.call_id))) {
+      continue
+    }
+    if (item?.type !== 'function_call') flushPending()
+    out.push(item)
+    if (item?.type === 'function_call' && item.call_id && !outputIds.has(item.call_id)) {
+      outputIds.add(item.call_id)
+      pendingMissing.push(item.call_id)
+    }
+  }
+  flushPending()
+  return out
 }
 
 function mapTools(tools?: readonly ToolSchema[]): unknown[] | undefined {
   if (!tools || tools.length === 0) return undefined
-  return tools.map((t) => ({
+  const filtered = tools.filter((t) => t.name !== AGY_MIRROR_TOOL_NAME)
+  if (filtered.length === 0) return undefined
+  return filtered.map((t) => ({
     type: 'function',
     name: t.name,
     description: t.description,
@@ -80,12 +196,15 @@ function mapTools(tools?: readonly ToolSchema[]): unknown[] | undefined {
 }
 
 export function buildResponsesPayload(options: GenerateOptions, authMode: CodexAuthMode): Record<string, unknown> {
-  const input: unknown[] = []
+  const agyMirrorIds = collectAgyMirrorCallIds(options.messages)
+  const rawInput: unknown[] = []
   for (const msg of options.messages) {
-    if (msg.role === 'user') input.push(...mapUserMessage(msg))
-    else if (msg.role === 'assistant') input.push(...mapAssistantMessage(msg))
-    else input.push(...mapToolMessage(msg))
+    if (isToolResultMessage(msg)) rawInput.push(...mapToolMessage(msg, agyMirrorIds))
+    else if (msg.role === 'user') rawInput.push(...mapUserMessage(msg))
+    else if (msg.role === 'assistant') rawInput.push(...mapAssistantMessage(msg))
+    else rawInput.push(...mapToolMessage(msg, agyMirrorIds))
   }
+  const input = reconcileToolPairs(rawInput)
 
   const payload: Record<string, unknown> = {
     model: options.model,

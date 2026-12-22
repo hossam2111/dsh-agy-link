@@ -2,6 +2,7 @@
 // modal, and (on exactly one mounted header) hosts the modal portal. The header
 // is a READOUT, not a picker — it displays exactly the server-scheduled account.
 
+import type { CodexPoolData } from '../../common/codex-types.ts';
 import { modelFamilyOf, type FamilyQuotaInfo, type ModelFamily } from '../../common/pool-types.ts';
 import { agyIcon } from '../icons.ts';
 import { h, useEffect, useRef, useState } from '../react.ts';
@@ -11,6 +12,38 @@ import { agyModalStore, modalHostManager, Modal, portalToBody } from '../ui/Moda
 import { useAgyTranslation, type LocaleLike } from '../hooks/useTranslation.ts';
 
 export type SettingsSectionComponent = (props?: { isModal?: boolean; onClose?: () => void }) => unknown;
+
+function renderCodexBadge(codexPool: CodexPoolData | undefined, onOpen: () => void): unknown {
+	const accounts = codexPool?.accounts ?? [];
+	if (accounts.length === 0) return null;
+	const activeId = codexPool?.activeAccountId ?? codexPool?.lastActiveAccountId ?? accounts[0]?.id;
+	const activeAcc = accounts.find((a) => a.id === activeId) ?? accounts[0];
+	if (!activeAcc) return null;
+	const now = Date.now();
+	const hasCooldown = Boolean(activeAcc.cooldownUntil && activeAcc.cooldownUntil > now);
+	const allBlocked = accounts.every((a) => !a.enabled || a.authRequired || Boolean(a.cooldownUntil && a.cooldownUntil > now));
+	const dotColor = !activeAcc.enabled || allBlocked ? '#f59e0b' : activeAcc.authRequired ? '#ef4444' : hasCooldown ? '#f59e0b' : '#10b981';
+	const pFrac = activeAcc.quota?.primary?.remainingFraction;
+	const pct = typeof pFrac === 'number' && Number.isFinite(pFrac) ? Math.max(0, Math.min(100, Math.round(pFrac * 100))) : null;
+	const pctColor = pct === null ? undefined : pct <= 20 ? '#ef4444' : pct <= 50 ? '#f59e0b' : '#10b981';
+	const shortName = activeAcc.email ? activeAcc.email.split('@')[0] : activeAcc.alias;
+	const emailPart = activeAcc.email ? ' (' + activeAcc.email + ')' : '';
+	const pctPart = pct !== null ? ' ? 5h ' + pct + '%' : '';
+	const title = 'OpenAI Codex (' + accounts.length + ') ? ' + activeAcc.alias + emailPart + pctPart;
+	return h(Button,
+		{
+			variant: 'pill',
+			title,
+			className: 'agy-btn agy-session-status-btn',
+			onClick: onOpen,
+		},
+		h('span', { style: { display: 'inline-block', width: '7px', height: '7px', borderRadius: '50%', background: dotColor, flexShrink: 0 } }),
+		h('span', { className: 'agy-session-status-label' }, 'Codex ? ' + shortName),
+		pct !== null && activeAcc.enabled && !activeAcc.authRequired
+			? h('span', { className: 'agy-session-status-label', style: { color: pctColor, fontWeight: 700, fontSize: '10.5px' } }, pct + '%')
+			: null,
+	);
+}
 
 export function createSessionStatus(locale: LocaleLike, SettingsSection: SettingsSectionComponent): () => unknown {
 	return function AgySessionStatus(): unknown {
@@ -101,7 +134,7 @@ export function createSessionStatus(locale: LocaleLike, SettingsSection: Setting
 				className: 'agy-btn agy-session-status-btn',
 				onClick: () => {
 					modalHostManager.claim(hostId);
-					agyModalStore.setOpen(true);
+					agyModalStore.setOpen(true, 'agy');
 				},
 			},
 			h('span', { style: { display: 'inline-block', width: '7px', height: '7px', borderRadius: '50%', background: color, flexShrink: 0 } }),
@@ -114,8 +147,13 @@ export function createSessionStatus(locale: LocaleLike, SettingsSection: Setting
 		if (!isUiVisible(status, 'showHeaderBadge')) {
 			return modalPortal;
 		}
-		return h('div', { style: { display: 'inline-block' } },
+		const codexBadge = renderCodexBadge(status?.codexPool, () => {
+			modalHostManager.claim(hostId);
+			agyModalStore.setOpen(true, 'codex');
+		});
+		return h('div', { style: { display: 'inline-flex', alignItems: 'center', gap: '6px' } },
 			badge,
+			codexBadge,
 			modalPortal,
 		);
 	};

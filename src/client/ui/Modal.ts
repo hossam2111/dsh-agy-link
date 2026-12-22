@@ -21,16 +21,29 @@ export const portalToBody = (node: unknown): unknown => {
 };
 
 /** Global modal state for opening the Antigravity console dialog from the footer shortcut or header status. */
+export type ConsoleTab = 'agy' | 'codex';
+
 export const agyModalStore = {
 	open: false,
+	activeTab: 'agy' as ConsoleTab,
 	listeners: new Set<() => void>(),
-	setOpen(v: boolean) {
-		if (agyModalStore.open === v) return;
-		agyModalStore.open = v;
-		setOverlaySuspended(v);
-		if (typeof document !== 'undefined' && document.documentElement) {
-			document.documentElement.classList.toggle('agy-modal-open', v);
+	setOpen(v: boolean, tab?: ConsoleTab) {
+		const tabChanged = tab !== undefined && agyModalStore.activeTab !== tab;
+		if (tab !== undefined) agyModalStore.activeTab = tab;
+		const openChanged = agyModalStore.open !== v;
+		if (!openChanged && !tabChanged) return;
+		if (openChanged) {
+			agyModalStore.open = v;
+			setOverlaySuspended(v);
+			if (typeof document !== 'undefined' && document.documentElement) {
+				document.documentElement.classList.toggle('agy-modal-open', v);
+			}
 		}
+		agyModalStore.listeners.forEach((fn) => fn());
+	},
+	setTab(tab: ConsoleTab) {
+		if (agyModalStore.activeTab === tab) return;
+		agyModalStore.activeTab = tab;
 		agyModalStore.listeners.forEach((fn) => fn());
 	},
 	subscribe(fn: () => void) {
