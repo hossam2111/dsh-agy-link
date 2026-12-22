@@ -63,6 +63,20 @@ const EXPECTED_ROUTES: ReadonlyArray<readonly [kind: string, path: string]> = [
   ['exact', '/plugins/agy-link/translate/state'],
   ['exact', '/plugins/agy-link/qr'],
   ['exact', '/plugins/agy-link/media'],
+  ['exact', '/plugins/agy-link/codex/status'],
+  ['exact', '/plugins/agy-link/codex/auth/begin'],
+  ['exact', '/plugins/agy-link/codex/auth/status'],
+  ['exact', '/plugins/agy-link/codex/auth/complete'],
+  ['exact', '/plugins/agy-link/codex/auth/cancel'],
+  ['exact', '/plugins/agy-link/codex/account/api-key'],
+  ['exact', '/plugins/agy-link/codex/account/remove'],
+  ['exact', '/plugins/agy-link/codex/account/enable'],
+  ['exact', '/plugins/agy-link/codex/account/active'],
+  ['exact', '/plugins/agy-link/codex/account/priority'],
+  ['exact', '/plugins/agy-link/codex/account/proxy'],
+  ['exact', '/plugins/agy-link/codex/account/clear-cooldown'],
+  ['exact', '/plugins/agy-link/codex/quota/refresh'],
+  ['exact', '/plugins/agy-link/codex/pool/mode'],
   ['exact', '/plugins/agy-link/open'],
   ['prefix', '/plugins/agy-link/assets'],
 ]
@@ -91,6 +105,18 @@ const POST_ONLY_ROUTES = [
   '/plugins/agy-link/config',
   '/plugins/agy-link/translate',
   '/plugins/agy-link/open',
+  '/plugins/agy-link/codex/auth/begin',
+  '/plugins/agy-link/codex/auth/complete',
+  '/plugins/agy-link/codex/auth/cancel',
+  '/plugins/agy-link/codex/account/api-key',
+  '/plugins/agy-link/codex/account/remove',
+  '/plugins/agy-link/codex/account/enable',
+  '/plugins/agy-link/codex/account/active',
+  '/plugins/agy-link/codex/account/priority',
+  '/plugins/agy-link/codex/account/proxy',
+  '/plugins/agy-link/codex/account/clear-cooldown',
+  '/plugins/agy-link/codex/quota/refresh',
+  '/plugins/agy-link/codex/pool/mode',
 ] as const
 
 type FakeWebServer = {
@@ -492,8 +518,8 @@ test('every POST-only route rejects GET/PUT/DELETE with 405 before touching serv
       assert.deepEqual(captured.json(), { error: 'POST only' }, path + ' ' + method)
     }
   }
-  // 22 POST-only + 9 method-agnostic routes = 31 routes total.
-  assert.equal(POST_ONLY_ROUTES.length + 9, EXPECTED_ROUTES.length)
+  // 34 POST-only + 11 method-agnostic routes = 45 routes total.
+  assert.equal(POST_ONLY_ROUTES.length + 11, EXPECTED_ROUTES.length)
 })
 
 test('GET-style routes do not gate on method (current contract, asserted verbatim)', async (t) => {

@@ -39,6 +39,10 @@ import {
   syncSessionModelSelection,
 } from './service-helpers.ts'
 import { recoverIdleFallbackSessions } from '../provider/account-selection.ts'
+import { CodexPoolManager } from '../domain/codex/store.ts'
+import { CodexAuthFlow } from '../runtime/codex/oauth.ts'
+import { CodexQuotaService } from '../runtime/codex/quota.ts'
+import { CodexAdapter } from '../provider/codex/adapter.ts'
 
 export function createHostServices(ctx: Context, entryConfig: Record<string, unknown> = {}) {
   const tag = '[dsh-agy-link] '
@@ -415,9 +419,26 @@ export function createHostServices(ctx: Context, entryConfig: Record<string, unk
     return list
   }
 
+  const codexDefaultProxy = (): string | undefined => {
+    const p = getConfig().proxyUrl.trim() || detectSystemProxy() || ''
+    return p || undefined
+  }
+  const codexPool = new CodexPoolManager()
+  const codexQuota = new CodexQuotaService(codexPool, codexDefaultProxy)
+  const codexAuth = new CodexAuthFlow(codexPool, codexDefaultProxy, (accountId) => {
+    void codexQuota.refreshAccount(accountId).catch(() => undefined)
+    notifyPicker()
+  })
+  const codexAdapter = new CodexAdapter({
+    pool: codexPool,
+    getDefaultProxy: codexDefaultProxy,
+    log,
+  })
+
   return {
     getConfig, log, notifyPicker, bin, version, status, store, pool, quota, warmup, semaphore,
     catalog, auth, poolAuth, runs, adapter, translation, translationWorkers, setOverride,
+    codexPool, codexQuota, codexAuth, codexAdapter,
     readEffortUnsupported: effortStore.read,
     rememberEffortUnsupported: effortStore.remember,
     recoverFallbackSessions,

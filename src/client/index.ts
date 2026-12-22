@@ -20,6 +20,8 @@ import { disposeStatusPolling, ensureStatusPolling } from './status.ts';
 import { injectGlobalStyles } from './styles.ts';
 import { agyModalStore } from './ui/Modal.ts';
 import { createSettingsSection } from './sections/SettingsSection.ts';
+import { createTabbedConsole } from './sections/ConsoleTabs.ts';
+import { CodexSection } from './sections/CodexSection.ts';
 import { createSessionStatus } from './sections/SessionStatus.ts';
 import type { LocaleLike } from './hooks/useTranslation.ts';
 
@@ -97,7 +99,8 @@ export function apply(ctx: ClientContext): void {
 	}, 'agy-link: locale dictionaries');
 
 	const AgySettingsSection = createSettingsSection(locale as unknown as LocaleLike);
-	const AgySessionStatus = createSessionStatus(locale as unknown as LocaleLike, AgySettingsSection as never);
+	const TabbedConsole = createTabbedConsole(AgySettingsSection);
+	const AgySessionStatus = createSessionStatus(locale as unknown as LocaleLike, TabbedConsole as never);
 
 	// Register in header session toolbar
 	ctx.slots.inject('conversation.session.header.actions', () => {
@@ -116,7 +119,7 @@ export function apply(ctx: ClientContext): void {
 
 	// Register in settings section (under Gear icon -> Antigravity)
 	ctx.slots.inject('settings.section', () => {
-		const dispose = ctx.slots.register(
+		const disposeAgy = ctx.slots.register(
 			{
 				name: 'settings.section',
 				id: 'agy-link',
@@ -124,9 +127,19 @@ export function apply(ctx: ClientContext): void {
 				label: () => locale.bind(NS)('section.label'),
 				locale: NS,
 			},
-			AgySettingsSection as (props?: unknown) => unknown,
+			TabbedConsole as (props?: unknown) => unknown,
 		);
-		return dispose;
+		const disposeCodex = ctx.slots.register(
+			{
+				name: 'settings.section',
+				id: 'codex-pool',
+				order: 21,
+				label: 'OpenAI Codex',
+				locale: NS,
+			},
+			CodexSection as (props?: unknown) => unknown,
+		);
+		return () => { disposeCodex(); disposeAgy(); };
 	});
 
 	// Plugins page (sidebar → 插件 → dsh-agy-link): the bundle's detail panel.
@@ -139,7 +152,7 @@ export function apply(ctx: ClientContext): void {
 			(ownerProps?: unknown) => {
 				const view = (ownerProps as { view?: string } | undefined)?.view;
 				if (view === 'summary') return null;
-				return AgySettingsSection({ isModal: false });
+				return TabbedConsole({ isModal: false });
 			},
 		);
 		return dispose;
@@ -153,7 +166,7 @@ export function apply(ctx: ClientContext): void {
 			(ownerProps?: unknown) => {
 				const view = (ownerProps as { view?: string } | undefined)?.view;
 				if (view === 'summary') return null;
-				return AgySettingsSection({ isModal: false });
+				return TabbedConsole({ isModal: false });
 			},
 		);
 		return dispose;

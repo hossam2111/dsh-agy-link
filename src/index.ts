@@ -12,8 +12,11 @@ import type { Context } from '@deepseek-ai/cordis'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { PROVIDER_ID } from './common/types.ts'
+import { CODEX_PROVIDER_ID } from './common/codex-types.ts'
 import { defineAgyAskTool } from './host/ask-tool.ts'
 import { agyCommandDefinition } from './host/commands.ts'
+import { codexCommandDefinition } from './host/commands/codex.ts'
+import { closeCodexAgents } from './runtime/codex/net.ts'
 import { tslCommandDefinition } from './host/tsl-command.ts'
 import { writeDoctorReport } from './host/diagnostics.ts'
 import { defineAgyMirrorTool } from './host/mirror-tool.ts'
@@ -131,6 +134,26 @@ export function apply(ctx: Context, entryConfig: Record<string, unknown> = {}): 
     }
   }
   syncAdapterRegistration()
+
+  // ---- OpenAI Codex multi-account adapter + /codex command ----
+  try {
+    ctx.llm.registerAdapter([CODEX_PROVIDER_ID], services.codexAdapter)
+    log('registered provider route: ' + CODEX_PROVIDER_ID)
+  } catch (e) {
+    log('codex adapter registration failed: ' + String(e))
+  }
+  ctx.commands.register(
+    codexCommandDefinition({
+      pool: () => services.codexPool,
+      auth: () => services.codexAuth,
+      quota: () => services.codexQuota,
+    }),
+  )
+  const codexBootTimer = setTimeout(() => {
+    void services.codexQuota.refreshAll().catch(() => undefined)
+  }, 6_000)
+  codexBootTimer.unref?.()
+  ctx.effect(() => () => clearTimeout(codexBootTimer))
   // NOTE: no registerConfigurableProviders call. This plugin configures
   // through its own cordis entry (enabled/agyBin/mode/...), not the llm
   // settings directory; registering here would put an unconfigured
@@ -457,12 +480,14 @@ export function apply(ctx: Context, entryConfig: Record<string, unknown> = {}): 
       bridgeDisposed = true
       services.translationWorkers?.dispose()
       auth.dispose()
+      services.codexAuth.dispose()
       void poolAuth.cancel()
       if (askToolDispose.current !== null) askToolDispose.current()
       if (mirrorToolDispose.current !== null) mirrorToolDispose.current()
       for (const undo of bridgeState.restores) undo()
       void bridgeState.bridge?.close()
       void closeProxyAgents()
+      void closeCodexAgents()
     }
   })
 }
