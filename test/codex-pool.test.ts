@@ -45,9 +45,18 @@ describe('OpenAI Codex Multi-Account Pool', () => {
       assert.equal(pool.selectAccount()?.id, 'codex_primary')
       assert.equal(pool.selectAccount()?.id, 'codex_primary')
 
+      // Manual selection survives reloads and switches back in sticky mode.
+      for (const id of [acc2.id, 'codex_primary']) {
+        assert.ok(pool.setActiveAccount(id))
+        assert.equal(new CodexPoolManager(poolDir, sysDir).selectAccount()?.id, id)
+      }
+
       // Cooldown forces failover to acc2
       pool.markCooldown('codex_primary', 60_000, '429')
       assert.equal(pool.selectAccount()?.id, acc2.id)
+
+      assert.equal(pool.setActiveAccount('codex_primary'), false)
+      assert.equal(pool.getPoolData().activeAccountId, acc2.id)
 
       // Clear cooldown & switch to round-robin
       pool.clearCooldown('codex_primary')
@@ -269,4 +278,30 @@ describe('OpenAI Codex Multi-Account Pool', () => {
       rmSync(tmp, { recursive: true, force: true })
     }
   })
+})
+
+it('bounds Codex call IDs without merging shared prefixes or losing outputs', () => {
+  const ids = ['x'.repeat(90)+'a', 'x'.repeat(90)+'b', 'y'.repeat(64)]
+  const messages = ids.flatMap(id => [
+    { role: 'assistant', content: [{ type: 'tool-call', id, name: 'read', arguments: '{}' }] },
+    { role: 'tool', toolCallId: id, content: [{ type: 'text', text: 'done' }] },
+  ])
+  const input = buildResponsesPayload({ model: 'test', messages } as never, 'chatgpt').input as {call_id: string}[]
+  const mapped = input.map(item => item.call_id)
+  assert.equal(mapped.length, 6)
+  assert.ok(mapped.every(id => id.length <= 64))
+  assert.equal(new Set(mapped).size, 3)
+  assert.deepEqual(mapped, [mapped[0], mapped[0], mapped[2], mapped[2], ids[2], ids[2]])
+})
+
+it('lists Codex only once while resolving existing sessions on both routes', async () => {
+  const { CodexAdapter } = await import('../src/provider/codex/adapter.ts')
+  const adapter = new CodexAdapter({ pool: {} as never, getDefaultProxy: () => undefined })
+  const models = await adapter.listModels('openai-codex-pool')
+  assert.ok(models.length)
+  assert.equal((await adapter.listModels('openai-codex')).length, 0)
+  for (const route of ['openai-codex', 'openai-codex-pool']) {
+    assert.equal(adapter.providerInfo(route).id, route)
+    assert.equal((await adapter.resolveModel(route, models[0]!.id)).provider, route)
+  }
 })

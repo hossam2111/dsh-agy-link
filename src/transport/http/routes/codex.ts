@@ -91,7 +91,10 @@ function handleAccountMutation(
     let ok = false
     if (action === 'remove') ok = services.codexPool.removeAccount(id)
     else if (action === 'enable') ok = services.codexPool.setEnabled(id, Boolean(body.enabled))
-    else if (action === 'active') ok = services.codexPool.setActiveAccount(id)
+    else if (action === 'active') {
+      ok = services.codexPool.setActiveAccount(id)
+      if (!ok) return sendJson(res as RawRes, 400, { ok, error: 'Account unavailable. Check quota, cooldown and sign-in.', status: buildStatus(services) })
+    }
     else if (action === 'priority') ok = services.codexPool.moveAccount(id, Number(body.delta) || 0)
     else if (action === 'proxy') ok = services.codexPool.setProxy(id, typeof body.proxyUrl === 'string' ? body.proxyUrl : '')
     else if (action === 'clear-cooldown') ok = services.codexPool.clearCooldown(id)

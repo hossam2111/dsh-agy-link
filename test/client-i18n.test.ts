@@ -103,7 +103,7 @@ test('mounted panel subscribes to locale revisions and exposes localized accessi
   let rerenders = 0
   const plugin = loadClient({
     createElement(type: unknown, props: Record<string, unknown> | null, ...children: unknown[]) { return { type, props, children } },
-    useState(initial: unknown) { return [initial, () => { rerenders++ }] },
+    useState(initial: unknown) { return [typeof initial === 'function' ? initial() : initial, () => { rerenders++ }] },
     useEffect(effect: () => void | (() => void)) { effects.push(effect) },
     useRef(initial: unknown) { return { current: initial } },
   })
@@ -129,11 +129,15 @@ test('mounted panel subscribes to locale revisions and exposes localized accessi
     return () => {}
   } } })
   assert.ok(component)
-  component!()
-  effects[0]!()
+  // The settings slot now mounts a tab shell. Mount its selected child too.
+  const shell = component!() as { children: Array<{ type: (props: unknown) => unknown; props: unknown }> }
+  const panel = shell.children.at(-1)!
+  const firstPanelEffect = effects.length
+  panel.type(panel.props)
+  effects[firstPanelEffect]!()
   locale.setLocale('pt-BR')
   assert.equal(rerenders, 1)
-  const rendered = component!() as { children: unknown[] }
+  const rendered = panel.type(panel.props)
   const text = JSON.stringify(rendered)
   assert.match(text, /Carregando o status do Antigravity/)
 })

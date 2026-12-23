@@ -335,7 +335,7 @@ export class CodexPoolManager {
 
   setActiveAccount(id: string): boolean {
     const acc = this.data.accounts.find((a) => a.id === id)
-    if (!acc) return false
+    if (!acc || !this.isEligible(acc)) return false
     this.data.activeAccountId = acc.id
     this.data.lastActiveAccountId = acc.id
     this.persist()

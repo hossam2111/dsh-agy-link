@@ -47,13 +47,15 @@ export class CodexAdapter extends LlmAdapter {
     super()
   }
 
-  override providerInfo(_provider: string): LlmProviderInfo {
-    return { id: CODEX_PROVIDER_ID, name: CODEX_PROVIDER_NAME }
+  override providerInfo(provider: string): LlmProviderInfo {
+    return { id: provider, name: CODEX_PROVIDER_NAME }
   }
 
-  override async listModels(_provider: string): Promise<LlmModelInfo[]> {
+  override async listModels(provider: string): Promise<LlmModelInfo[]> {
+    // Keep old sessions resolvable without listing a second catalog.
+    if (provider !== CODEX_PROVIDER_ID) return []
     return loadCodexModels().map((m) => ({
-      provider: CODEX_PROVIDER_ID,
+      provider,
       id: m.id,
       name: m.name,
       description: m.description,
@@ -61,12 +63,12 @@ export class CodexAdapter extends LlmAdapter {
     }))
   }
 
-  override async resolveModel(_provider: string, model: string): Promise<LlmResolvedModelInfo> {
+  override async resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
     const entry = findCodexModel(model)
     const fallbackEfforts = ['low', 'medium', 'high', 'xhigh']
     const efforts = entry?.efforts ?? fallbackEfforts
     return {
-      provider: CODEX_PROVIDER_ID,
+      provider,
       id: model,
       name: entry?.name ?? model,
       description: entry?.description,

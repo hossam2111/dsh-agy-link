@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 // Converts DSH GenerateOptions into an OpenAI Responses API request payload.
 import type { ContentBlock, GenerateOptions, Message, ToolSchema } from '@deepseek-ai/dsh-llm'
 import type { CodexAuthMode } from '../../common/codex-types.ts'
@@ -204,7 +205,13 @@ export function buildResponsesPayload(options: GenerateOptions, authMode: CodexA
     else if (msg.role === 'assistant') rawInput.push(...mapAssistantMessage(msg))
     else rawInput.push(...mapToolMessage(msg, agyMirrorIds))
   }
-  const input = reconcileToolPairs(rawInput)
+  // Only rewrite wire IDs, after pairing, including synthetic interruption results.
+  const input = reconcileToolPairs(rawInput) as ResponsesInputItem[]
+  for (const item of input) {
+    if (item.call_id && item.call_id.length > 64) {
+      item.call_id = 'call_' + createHash('sha256').update(item.call_id).digest('base64url')
+    }
+  }
 
   const payload: Record<string, unknown> = {
     model: options.model,

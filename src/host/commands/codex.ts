@@ -72,7 +72,7 @@ async function handle(deps: CodexCommandDeps, invocation?: CommandInvocation): P
       (a) => a.id.toLowerCase() === needle || a.alias.toLowerCase() === needle || a.email?.toLowerCase() === needle,
     )
     if (!match) return err(`Codex account not found: ${args.slice(1).join(' ')}`)
-    pool.setActiveAccount(match.id)
+    if (!pool.setActiveAccount(match.id)) return err('Account unavailable. Check quota, cooldown and sign-in.')
     return ok(`Active OpenAI Codex account set to: ${match.alias}${match.email ? ` (${match.email})` : ''}`)
   }
 

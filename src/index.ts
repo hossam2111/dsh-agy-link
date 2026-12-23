@@ -142,6 +142,12 @@ export function apply(ctx: Context, entryConfig: Record<string, unknown> = {}): 
   } catch (e) {
     log('codex adapter registration failed: ' + String(e))
   }
+  // A native provider on another profile must not block pool registration.
+  try {
+    ctx.llm.registerAdapter(['openai-codex'], services.codexAdapter)
+  } catch (e) {
+    log('codex compatibility route unavailable: ' + String(e))
+  }
   ctx.commands.register(
     codexCommandDefinition({
       pool: () => services.codexPool,
